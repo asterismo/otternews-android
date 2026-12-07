@@ -16,11 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,12 +39,27 @@ import androidx.compose.ui.unit.dp
 import io.github.asterismo.tildenews.data.GroupRow
 import io.github.asterismo.tildenews.data.Server
 import io.github.asterismo.tildenews.nntp.Topic
+import kotlinx.coroutines.delay
 
 @Composable
 fun TopicsScreen(vm: MainViewModel, server: Server, group: GroupRow) {
     var topics by remember { mutableStateOf<List<Topic>?>(null) }
     var read by remember { mutableStateOf<Set<String>>(emptySet()) }
     var busy by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var bodyHits by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val q = query.trim()
+
+    // Search the text of downloaded articles too, a moment after the user stops typing.
+    LaunchedEffect(q) {
+        if (q.length < 2) {
+            bodyHits = emptySet()
+        } else {
+            delay(300)
+            bodyHits = runCatching { vm.repo.searchBodies(server, q) }.getOrDefault(emptySet())
+        }
+    }
 
     suspend fun reload() {
         topics = vm.repo.topics(server, group.name)
@@ -67,6 +85,15 @@ fun TopicsScreen(vm: MainViewModel, server: Server, group: GroupRow) {
     Column(Modifier.fillMaxSize()) {
         AppBar(group.name, server.name, onBack = { vm.pop() }, busy = busy) {
             IconButton(onClick = {
+                searching = !searching
+                if (!searching) query = ""
+            }) {
+                Icon(
+                    if (searching) Icons.Filled.Close else Icons.Filled.Search,
+                    contentDescription = if (searching) "Cerrar búsqueda" else "Buscar temas",
+                )
+            }
+            IconButton(onClick = {
                 val ids = topics.orEmpty().flatMap { it.messageIds }
                 vm.launch {
                     vm.repo.markRead(server, ids)
@@ -79,10 +106,23 @@ fun TopicsScreen(vm: MainViewModel, server: Server, group: GroupRow) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Buscar mensajes nuevos")
             }
         }
+        if (searching) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Asunto, autor o texto") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp),
+            )
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            val list = topics
+            val list = topics?.let { all -> if (q.isEmpty()) all else all.filter { matches(it, q, bodyHits) } }
             when {
                 list == null -> Loading()
+                list.isEmpty() && q.isNotEmpty() -> EmptyState(
+                    "Ningún tema coincide con «$q».\n\nEl texto se busca solo en los mensajes ya abiertos."
+                )
                 list.isEmpty() && !busy -> EmptyState("No hay mensajes en este grupo todavía.")
                 else -> LazyColumn(
                     contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 88.dp),
@@ -131,6 +171,17 @@ private fun TopicCard(t: Topic, unread: Int, onClick: () -> Unit) {
             )
         }
     }
+}
+
+/** A topic matches if any of its posts has the words in its subject or author, or in its downloaded text. */
+private fun matches(t: Topic, query: String, bodyHits: Set<String>): Boolean {
+    val words = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (t.messageIds.any { it in bodyHits }) return true
+    val haystack = buildString {
+        append(t.subject.lowercase()).append('\n')
+        t.tree.forEach { append(it.overview.author.lowercase()).append('\n').append(it.overview.subject.lowercase()).append('\n') }
+    }
+    return words.all { it in haystack }
 }
 
 fun relative(time: Long): String =
