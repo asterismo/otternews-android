@@ -79,6 +79,9 @@ class NewsRepository(val store: Store) {
         return withContext(Dispatchers.Default) { Threader.build(ov) }
     }
 
+    suspend fun searchBodies(server: Server, query: String): Set<String> =
+        io { store.searchBodies(server.id, query) }
+
     suspend fun readIds(server: Server): Set<String> = io { store.readIds(server.id) }
 
     suspend fun markRead(server: Server, ids: Collection<String>) = io { store.markRead(server.id, ids) }

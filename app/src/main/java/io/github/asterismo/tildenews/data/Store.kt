@@ -85,24 +85,32 @@ class Store(context: Context) : SQLiteOpenHelper(context, "tildenews.db", null, 
 
     // ------------------------------------------------------------------ servers
 
-    fun servers(): List<Server> =
-        readableDatabase.rawQuery("SELECT * FROM server ORDER BY name COLLATE NOCASE", null).use { c ->
+    fun servers(): List<Server> {
+        val legacy = ArrayList<Server>()
+        val list = readableDatabase.rawQuery("SELECT * FROM server ORDER BY name COLLATE NOCASE", null).use { c ->
             c.map {
-                Server(
+                val stored = c.str("password")
+                val s = Server(
                     id = c.long("id"), name = c.str("name"), host = c.str("host"), port = c.int("port"),
                     security = runCatching { Security.valueOf(c.str("security")) }.getOrDefault(Security.TLS),
-                    username = c.str("username"), password = c.str("password"),
+                    username = c.str("username"), password = SecretBox.decrypt(stored),
                     fromName = c.str("from_name"), fromEmail = c.str("from_email"), signature = c.str("signature"),
                 )
+                if (stored.isNotEmpty() && !SecretBox.isEncrypted(stored)) legacy += s
+                s
             }
         }
+        // Passwords saved in plain text by version 0.1.0: encrypt them now.
+        legacy.forEach { saveServer(it) }
+        return list
+    }
 
     fun server(id: Long): Server? = servers().firstOrNull { it.id == id }
 
     fun saveServer(s: Server): Long {
         val v = ContentValues().apply {
             put("name", s.name); put("host", s.host); put("port", s.port); put("security", s.security.name)
-            put("username", s.username); put("password", s.password)
+            put("username", s.username); put("password", SecretBox.encrypt(s.password))
             put("from_name", s.fromName); put("from_email", s.fromEmail); put("signature", s.signature)
         }
         return if (s.id == 0L) {
@@ -229,6 +237,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "tildenews.db", null, 
             put("server_id", serverId); put("msgid", msgid)
             put("headers", encodeHeaders(a.headers)); put("body", a.body)
         }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    /** Message-IDs of downloaded articles whose text contains [query] (case-insensitive for ASCII). */
+    fun searchBodies(serverId: Long, query: String): Set<String> {
+        val pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        return readableDatabase.rawQuery(
+            "SELECT msgid FROM article WHERE server_id = ? AND body LIKE ? ESCAPE '\\'",
+            arrayOf(serverId.toString(), pattern),
+        ).use { c -> c.map { c.getString(0) }.toSet() }
     }
 
     fun readIds(serverId: Long): Set<String> =

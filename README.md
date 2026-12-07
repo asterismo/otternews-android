@@ -14,6 +14,8 @@ of the tildeverse. No binaries, no NZB, no big downloads: just discussions.
 - Long quotes collapsed, signatures dimmed
 - Reply and start new topics (plain text, UTF-8, proper References and Followup-To)
 - Local cache (SQLite) of headers and articles, read marks per server
+- Server passwords encrypted with an AES-GCM key held in the Android Keystore
+- Topic search by subject, author, or the text of downloaded articles
 - Only fetches headers (OVER/XOVER) for lists; article bodies are loaded when you open them
 
 ## Building

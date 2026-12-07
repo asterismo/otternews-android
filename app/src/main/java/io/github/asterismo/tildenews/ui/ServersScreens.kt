@@ -197,6 +197,15 @@ fun EditServerScreen(vm: MainViewModel, server: Server?) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(),
             )
+            Text(
+                if (server != null && server.username.isNotBlank() && server.password.isEmpty()) {
+                    "No se pudo recuperar la contraseña guardada (por ejemplo, tras restaurar un respaldo en otro teléfono). Escribila de nuevo."
+                } else {
+                    "La contraseña se guarda cifrada con una clave del almacén seguro de Android, que no sale del teléfono."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             OutlinedButton(
                 onClick = {
