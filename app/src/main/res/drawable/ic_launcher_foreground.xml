@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A speech bubble with a tilde: discussion + the tildeverse. Fits the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#E8F5E9"
+        android:pathData="M36,32 H72 A8,8 0 0 1 80,40 V62 A8,8 0 0 1 72,70 H48 L37,79 L39,70 H36 A8,8 0 0 1 28,62 V40 A8,8 0 0 1 36,32 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1B5E20"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M40,55 C44,45 50,45 54,51 C58,57 64,57 68,47" />
+</vector>
