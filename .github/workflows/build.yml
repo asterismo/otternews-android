@@ -44,6 +44,8 @@ jobs:
   app:
     name: App
     runs-on: ubuntu-24.04
+    outputs:
+      firmado: ${{ steps.publicacion.outputs.firmado }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -58,6 +60,7 @@ jobs:
 
       # Sin los secretos cargados (o en un pull request ajeno) se arma sin firmar, solo para probar que R8 anda.
       - name: APK de publicación
+        id: publicacion
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -79,6 +82,7 @@ jobs:
             huella=$(sed -n 's/.*certificate SHA-256 digest: //p' firma.log | sort -u | paste -sd' ')
             clave=$(sed -nE 's/.*key (algorithm|size \(bits\)): //p' firma.log | paste -sd' ')
             echo "::notice title=APK firmado::Clave $clave, certificado SHA-256 $huella"
+            echo "firmado=si" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Versión reducida, para probarla en el emulador
@@ -172,3 +176,23 @@ jobs:
           target: google_apis
           arch: x86_64
           script: .github/scripts/abrir.sh apk/*.apk pruebas/*.apk
+
+  # El enlace de descarga del README lleva siempre a este APK. Sin la clave cargada no se publica nada.
+  publicar:
+    name: Publicar el APK
+    needs: [news, app, abre]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.app.outputs.firmado == 'si'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: publicar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OtterNews
+          path: firmado
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/publicar.sh firmado/app-release.apk OtterNews

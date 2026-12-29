@@ -5,6 +5,16 @@ servidores del tildeverso. Es la versión Android de
 [OtterNews de escritorio](https://github.com/asterismo/otternews) y hace juego con
 [PelicanMail para Android](https://github.com/asterismo/pelicanmail-android).
 
+## Descargar
+
+**[Descargar el último APK](https://github.com/asterismo/otternews-android/releases/download/ultimo/OtterNews.apk)**
+(Android 8.0 o posterior)
+
+Es la compilación más reciente, firmada y probada en el emulador. Se reemplaza sola con cada cambio y se
+instala encima de la anterior sin perder nada. La fecha y la suma SHA-256 están en
+[su página](https://github.com/asterismo/otternews-android/releases/tag/ultimo).
+El enlace empieza a funcionar cuando esté cargada la clave de firma.
+
 ## Qué hace
 
 **Leer**
@@ -49,7 +59,7 @@ Hace falta el JDK 17 y el SDK de Android (plataforma 35).
 ./gradlew assembleDebug        # app/build/outputs/apk/debug/
 ```
 
-GitHub Actions compila cada cambio y deja el APK en la corrida. El de depuración se instala
+GitHub Actions compila cada cambio, deja el APK en la corrida y, si pasa las pruebas, publica el firmado. El de depuración se instala
 al lado de la versión firmada, como otra app.
 
 ### Pruebas
