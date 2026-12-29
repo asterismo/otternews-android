@@ -42,8 +42,9 @@ fun OtterNewsApp(vm: MainViewModel) {
         key(vm.stack.size) {
             when (val s = vm.stack.last()) {
                 Screen.Servers -> ServersScreen(vm)
+                Screen.Log -> LogScreen(vm)
                 Screen.About -> AboutScreen(vm)
-                is Screen.EditServer -> EditServerScreen(vm, s.server)
+                is Screen.EditServer -> EditServerScreen(vm, s.form)
                 is Screen.Groups -> GroupsScreen(vm, s.server)
                 is Screen.Topics -> TopicsScreen(vm, s.server, s.group)
                 is Screen.TopicView -> TopicScreen(vm, s.server, s.group, s.topic)

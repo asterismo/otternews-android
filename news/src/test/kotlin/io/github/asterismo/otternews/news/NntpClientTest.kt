@@ -47,7 +47,7 @@ class NntpClientTest {
     @Before
     fun setUp() {
         server = FakeNntpServer(articles)
-        client = NntpClient("127.0.0.1", server.port, Security.NONE, timeoutMs = 5_000)
+        client = NntpClient("localhost", server.port, Security.STARTTLS, timeoutMs = 5_000, trust = FakeNntpServer.trust)
         client.connect()
     }
 

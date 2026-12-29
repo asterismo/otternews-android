@@ -55,27 +55,36 @@ class RecorridoTest {
         assumeTrue("Sin servidor de prueba", server != null)
         val (host, port) = server!!.split(':')
 
-        icon(R.string.about)
+        icon(R.string.more_options)
+        tap(s(R.string.about))
         wait(s(R.string.source_code))
         icon(R.string.back)
 
         icon(R.string.server_add)
         field(R.string.name_optional).performTextInput("Nutria")
         field(R.string.server).performTextInput(host)
-        rule.onNode(hasText(s(R.string.security_none))).performScrollTo().performClick()
         field(R.string.port).performTextReplacement(port)
         field(R.string.password).performTextInput("un secreto")
         field(R.string.full_name).performTextInput("Zoe")
         field(R.string.email_public).performTextInput("zoe@nutria.test")
-        icon(R.string.save)
+        // Se eligió SSL/TLS en un puerto de STARTTLS, con un certificado autofirmado y de otro nombre.
+        rule.onNode(hasText(s(R.string.test_and_save))).performScrollTo().performClick()
+        wait(s(R.string.cert_title))
+        wait(s(R.string.cert_wrong_name))
+        rule.onNode(hasText(s(R.string.cert_accept))).performClick()
 
-        // La contraseña no queda a la vista en la base de datos.
-        wait("Nutria")
+        // Quedó con el cifrado que anduvo, y la contraseña no está a la vista en la base de datos.
+        wait("$host:$port · STARTTLS")
         val stored = rule.activity.openOrCreateDatabase("otternews.db", 0, null).use { db ->
             db.rawQuery("SELECT password FROM server", null).use { it.moveToFirst(); it.getString(0) }
         }
         assertTrue(stored.startsWith("ks1:"))
         assertFalse("un secreto" in stored)
+
+        icon(R.string.more_options)
+        tap(s(R.string.log))
+        wait("STARTTLS")
+        icon(R.string.back)
 
         tap("Nutria")
         rule.waitUntilAtLeastOneExists(hasText("tilde.anuncios"), 30_000)

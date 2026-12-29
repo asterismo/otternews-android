@@ -6,6 +6,7 @@
 package io.github.asterismo.otternews.news
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -16,11 +17,31 @@ class DesktopServerTest {
 
     private fun <T> connected(block: (NntpClient) -> T): T {
         assumeTrue("Falta NNTPD_PORT", port != null)
-        return NntpClient("127.0.0.1", port!!, Security.NONE).use { it.connect(); block(it) }
+        return connect(port!!, Security.STARTTLS).use(block)
+    }
+
+    /** El certificado es autofirmado y de otro nombre: se acepta por la huella, como hace la persona. */
+    private fun connect(port: Int, security: Security): NntpClient {
+        val asked = NntpClient("127.0.0.1", port, security, probeTimeoutMs = 1_000)
+        val rejected = assertThrows(UntrustedCertificateException::class.java) { asked.connect() }
+        assertEquals(setOf(CertProblem.UNTRUSTED, CertProblem.WRONG_NAME), rejected.problems)
+        return NntpClient("127.0.0.1", port, security, rejected.fingerprint, probeTimeoutMs = 1_000).also { it.connect() }
     }
 
     private fun overviews(c: NntpClient, group: String): List<Overview> =
         c.group(group).let { c.overview(it.low, it.high) }
+
+    @Test
+    fun `cambia entre TLS y STARTTLS segun el puerto`() {
+        assumeTrue("Falta NNTPD_PORT", port != null)
+        connect(port!!, Security.TLS).use { assertEquals(Security.STARTTLS, it.security) }
+        val tls = port + 444
+        connect(tls, Security.TLS).use { assertEquals(Security.TLS, it.security) }
+        connect(tls, Security.STARTTLS).use {
+            assertEquals(Security.TLS, it.security)
+            assertTrue(it.listActive().isNotEmpty())
+        }
+    }
 
     @Test
     fun grupos() = connected { c ->

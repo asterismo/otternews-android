@@ -12,18 +12,16 @@ import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.InetSocketAddress
 import java.net.Socket
-import javax.net.ssl.HostnameVerifier
-import javax.net.ssl.HttpsURLConnection
+import java.net.SocketTimeoutException
 import javax.net.ssl.SSLSocket
-import javax.net.ssl.SSLSocketFactory
-
-/** How the connection to the server is protected. */
-enum class Security { TLS, STARTTLS, NONE }
+import javax.net.ssl.X509TrustManager
 
 /** The server answered with an error code (as opposed to a network failure). */
 class NntpException(val code: Int, message: String) : IOException(message)
+
+/** El puerto habla NNTP pero no ofrece cifrado, ni directo ni con STARTTLS. No se sigue. */
+class NoEncryptionException(message: String) : IOException(message)
 
 data class Response(val code: Int, val text: String)
 
@@ -37,7 +35,7 @@ data class ActiveGroup(val name: String, val high: Long, val low: Long, val stat
 data class GroupStatus(val count: Long, val low: Long, val high: Long, val name: String)
 
 /**
- * Minimal, blocking NNTP client (RFC 3977, RFC 4643, RFC 4642).
+ * Minimal, blocking NNTP client (RFC 3977, RFC 4643, RFC 4642). Always encrypted.
  *
  * Text only: it fetches overview lines and single articles, and posts plain text.
  * Not thread-safe: use one instance per thread (the repository serialises access).
@@ -45,11 +43,18 @@ data class GroupStatus(val count: Long, val low: Long, val high: Long, val name:
 class NntpClient(
     private val host: String,
     private val port: Int,
-    private val security: Security,
+    /** Lo que se eligió, y después de [connect] lo que terminó andando. */
+    security: Security,
+    private val accepted: String? = null,
+    private val log: NetLog = NetLog(),
+    private val who: String = host,
     private val timeoutMs: Int = 20_000,
-    private val sslFactory: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory,
-    private val hostnameVerifier: HostnameVerifier = HttpsURLConnection.getDefaultHostnameVerifier(),
+    private val probeTimeoutMs: Int = 10_000,
+    private val trust: X509TrustManager = Tls.systemTrust(),
 ) : Closeable {
+
+    var security: Security = security
+        private set
 
     private var socket: Socket? = null
     private lateinit var input: InputStream
@@ -57,9 +62,6 @@ class NntpClient(
 
     /** If set, the client authenticates automatically when the server answers 480. */
     var credentials: Pair<String, String>? = null
-
-    /** Protocol trace (passwords are masked). Handy for a diagnostics screen. */
-    var log: ((String) -> Unit)? = null
 
     var postingAllowed = false
         private set
@@ -71,30 +73,21 @@ class NntpClient(
     val isConnected: Boolean
         get() = socket?.let { it.isConnected && !it.isClosed } ?: false
 
+    /**
+     * Conecta y cifra. Si el puerto no habla lo que se eligió se prueba el otro cifrado,
+     * como en el escritorio, y nunca se sigue sin cifrar.
+     */
     fun connect() {
-        val raw = Socket()
-        raw.connect(InetSocketAddress(host, port), timeoutMs)
-        raw.soTimeout = timeoutMs
-        attach(if (security == Security.TLS) wrapTls(raw) else raw)
-
-        val greeting = readResponse()
-        postingAllowed = when (greeting.code) {
-            200 -> true
-            201 -> false
-            else -> {
-                close()
-                throw NntpException(greeting.code, "Unexpected greeting: ${greeting.text}")
+        try {
+            when (security) {
+                Security.TLS -> connectTls(mayFallBack = true)
+                Security.STARTTLS -> connectStartTls()
             }
+        } catch (e: IOException) {
+            log.error(who, "TLS", e.message ?: e.javaClass.simpleName)
+            close()
+            throw e
         }
-        capabilities = fetchCapabilities()
-
-        if (security == Security.STARTTLS) {
-            val r = send("STARTTLS")
-            if (r.code != 382) throw NntpException(r.code, "Server refused STARTTLS: ${r.text}")
-            attach(wrapTls(socket!!))
-            capabilities = fetchCapabilities()
-        }
-
         // Old servers (or ones without CAPABILITIES) may still need MODE READER.
         if (capabilities.isEmpty() || ("MODE-READER" in capabilities && "READER" !in capabilities)) {
             val r = send("MODE READER")
@@ -106,6 +99,9 @@ class NntpClient(
     }
 
     fun authenticate(user: String, pass: String) {
+        // Un salto de línea en el usuario o la contraseña sería otro comando.
+        if ((user + pass).any { it == '\r' || it == '\n' || it == '\u0000' }) throw NntpException(481, "Invalid credentials")
+        if (socket !is SSLSocket) throw NoEncryptionException("Not encrypted")
         var r = send("AUTHINFO USER $user")
         if (r.code == 381) r = send("AUTHINFO PASS $pass")
         if (r.code != 281) throw NntpException(r.code, "Authentication rejected: ${r.text}")
@@ -178,8 +174,9 @@ class NntpClient(
             sb.append(line).append("\r\n")
         }
         sb.append(".\r\n")
-        log?.invoke("> [article, ${sb.length} bytes]")
-        output.write(sb.toString().toByteArray(Charsets.UTF_8))
+        val bytes = sb.toString().toByteArray(Charsets.UTF_8)
+        log.content(LogKind.SEND, who, NNTP, bytes.size.toLong())
+        output.write(bytes)
         output.flush()
         val done = readResponse()
         if (done.code != 240) throw NntpException(done.code, "Post rejected: ${done.text}")
@@ -205,15 +202,72 @@ class NntpClient(
         output = BufferedOutputStream(s.getOutputStream(), 8 * 1024)
     }
 
-    private fun wrapTls(s: Socket): Socket {
-        val ssl = sslFactory.createSocket(s, host, port, true) as SSLSocket
-        ssl.soTimeout = timeoutMs
-        ssl.startHandshake()
-        if (!hostnameVerifier.verify(host, ssl.session)) {
-            runCatching { ssl.close() }
-            throw IOException("TLS certificate does not match $host")
+    private fun open(): Socket {
+        log.info(who, NNTP, "$host:$port")
+        return Tls.open(host, port, timeoutMs)
+    }
+
+    private fun encrypt(raw: Socket) {
+        val s = Tls.wrap(raw, host, accepted, trust)
+        log.info(who, "TLS", "${s.session.protocol} ${s.session.cipherSuite}")
+        attach(s)
+    }
+
+    private fun connectTls(mayFallBack: Boolean) {
+        try {
+            encrypt(open())
+        } catch (e: UntrustedCertificateException) {
+            throw e
+        } catch (e: IOException) {
+            // ¿El puerto habla NNTP sin TLS directo, como el 119? Entonces se sigue con STARTTLS.
+            if (!mayFallBack || socket != null) throw e
+            val raw = runCatching { open() }.getOrNull() ?: throw e
+            attach(raw)
+            raw.soTimeout = probeTimeoutMs
+            if (runCatching { greeting() }.isFailure) throw e
+            raw.soTimeout = timeoutMs
+            startTls(raw)
+            return
         }
-        return ssl
+        greeting()
+        capabilities = fetchCapabilities()
+    }
+
+    private fun connectStartTls() {
+        val raw = open()
+        attach(raw)
+        // Un puerto de TLS directo no saluda: espera la negociación.
+        raw.soTimeout = probeTimeoutMs
+        try {
+            greeting()
+        } catch (e: SocketTimeoutException) {
+            socket = null
+            runCatching { raw.close() }
+            connectTls(mayFallBack = false)
+            security = Security.TLS
+            return
+        }
+        raw.soTimeout = timeoutMs
+        startTls(raw)
+    }
+
+    private fun startTls(raw: Socket) {
+        capabilities = fetchCapabilities()
+        if (capabilities.isNotEmpty() && "STARTTLS" !in capabilities) {
+            throw NoEncryptionException("No encryption on port $port")
+        }
+        val r = send("STARTTLS")
+        if (r.code != 382) throw NoEncryptionException("${r.code} ${r.text}")
+        // Lo que haya llegado de más en claro se descarta: attach() empieza con un búfer nuevo.
+        encrypt(raw)
+        capabilities = fetchCapabilities()
+        security = Security.STARTTLS
+    }
+
+    private fun greeting() {
+        val r = readResponse()
+        if (r.code != 200 && r.code != 201) throw NntpException(r.code, "${r.code} ${r.text}")
+        postingAllowed = r.code == 200
     }
 
     private fun fetchCapabilities(): Set<String> {
@@ -238,7 +292,8 @@ class NntpClient(
 
     private fun send(cmd: String): Response {
         if (socket == null) throw IOException("Not connected")
-        log?.invoke("> " + if (cmd.startsWith("AUTHINFO PASS")) "AUTHINFO PASS ****" else cmd)
+        require(cmd.none { it == '\r' || it == '\n' }) { "Line break in a command" }
+        log.sent(who, NNTP, cmd)
         output.write((cmd + "\r\n").toByteArray(Charsets.UTF_8))
         output.flush()
         return readResponse()
@@ -251,7 +306,7 @@ class NntpClient(
     private fun readResponse(): Response {
         val line = readLineBytes() ?: throw IOException("Connection closed by server")
         val s = Text.decodeBytes(line)
-        log?.invoke("< $s")
+        log.received(who, NNTP, s)
         val code = s.take(3).toIntOrNull() ?: throw IOException("Invalid response: $s")
         return Response(code, if (s.length > 4) s.substring(4) else "")
     }
@@ -260,11 +315,14 @@ class NntpClient(
     private fun readMultiline(): List<ByteArray> {
         val lines = ArrayList<ByteArray>()
         val dot = '.'.code.toByte()
+        var size = 0L
         while (true) {
             val l = readLineBytes() ?: throw IOException("Connection lost in the middle of a reply")
             if (l.size == 1 && l[0] == dot) break
+            size += l.size + 2
             lines += if (l.isNotEmpty() && l[0] == dot) l.copyOfRange(1, l.size) else l
         }
+        log.content(LogKind.RECV, who, NNTP, size)
         return lines
     }
 
@@ -282,6 +340,8 @@ class NntpClient(
     }
 
     companion object {
+        private const val NNTP = "NNTP"
+
         fun parseActive(line: String): ActiveGroup? {
             val p = line.trim().split(Regex("\\s+"))
             if (p.size < 3 || p[0].isEmpty()) return null

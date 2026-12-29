@@ -22,12 +22,15 @@ data class Server(
     val name: String,
     val host: String,
     val port: Int,
-    val security: Security,
+    /** null: vino sin cifrar de otro lado. No se conecta hasta que se elija cómo cifrar. */
+    val security: Security?,
     val username: String = "",
     val password: String = "",
     val fromName: String = "",
     val fromEmail: String = "",
     val signature: String = "",
+    /** Huella SHA-256 del certificado que aceptó la persona. */
+    val acceptedCert: String? = null,
 )
 
 data class GroupRow(
@@ -43,7 +46,7 @@ data class GroupRow(
  * Local cache: servers, the group list, overview lines, article bodies and read marks.
  * Plain SQLite on purpose (no annotation processing), the schema is small.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 1) {
+class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -52,7 +55,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
                 name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, security TEXT NOT NULL,
                 username TEXT NOT NULL DEFAULT '', password TEXT NOT NULL DEFAULT '',
                 from_name TEXT NOT NULL DEFAULT '', from_email TEXT NOT NULL DEFAULT '',
-                signature TEXT NOT NULL DEFAULT '')"""
+                signature TEXT NOT NULL DEFAULT '', accepted_cert TEXT)"""
         )
         db.execSQL(
             """CREATE TABLE grp (
@@ -80,7 +83,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // First schema version: nothing to migrate yet.
+        if (oldVersion < 2) db.execSQL("ALTER TABLE server ADD COLUMN accepted_cert TEXT")
     }
 
     // ------------------------------------------------------------------ servers
@@ -92,15 +95,16 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
                 val stored = c.str("password")
                 val s = Server(
                     id = c.long("id"), name = c.str("name"), host = c.str("host"), port = c.int("port"),
-                    security = runCatching { Security.valueOf(c.str("security")) }.getOrDefault(Security.TLS),
+                    security = runCatching { Security.valueOf(c.str("security")) }.getOrNull(),
                     username = c.str("username"), password = SecretBox.decrypt(stored),
                     fromName = c.str("from_name"), fromEmail = c.str("from_email"), signature = c.str("signature"),
+                    acceptedCert = c.str("accepted_cert").ifEmpty { null },
                 )
                 if (stored.isNotEmpty() && !SecretBox.isEncrypted(stored)) legacy += s
                 s
             }
         }
-        // Passwords saved in plain text by version 0.1.0: encrypt them now.
+        // Passwords saved in plain text by the first drafts: encrypt them now.
         legacy.forEach { saveServer(it) }
         return list
     }
@@ -109,9 +113,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
 
     fun saveServer(s: Server): Long {
         val v = ContentValues().apply {
-            put("name", s.name); put("host", s.host); put("port", s.port); put("security", s.security.name)
+            put("name", s.name); put("host", s.host); put("port", s.port); put("security", s.security?.name ?: UNENCRYPTED)
             put("username", s.username); put("password", SecretBox.encrypt(s.password))
             put("from_name", s.fromName); put("from_email", s.fromEmail); put("signature", s.signature)
+            put("accepted_cert", s.acceptedCert)
         }
         return if (s.id == 0L) {
             writableDatabase.insertOrThrow("server", null, v)
@@ -263,7 +268,16 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         }
     }
 
+    /** El cifrado que terminó andando, si no era el que se había elegido. */
+    fun setSecurity(id: Long, security: Security) {
+        writableDatabase.update("server", ContentValues().apply { put("security", security.name) }, "id = ?", arrayOf(id.toString()))
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    private companion object {
+        const val UNENCRYPTED = "NONE"
+    }
 
     private fun encodeHeaders(h: Headers): String =
         h.list.joinToString("\n") { (k, v) -> k + ": " + v.replace("\n", " ").replace("\r", "") }

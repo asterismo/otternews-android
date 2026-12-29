@@ -6,18 +6,24 @@
 package io.github.asterismo.otternews.data
 
 import io.github.asterismo.otternews.news.Article
+import io.github.asterismo.otternews.news.NetLog
 import io.github.asterismo.otternews.news.NntpClient
 import io.github.asterismo.otternews.news.NntpException
 import io.github.asterismo.otternews.news.Overview
+import io.github.asterismo.otternews.news.Security
 import io.github.asterismo.otternews.news.Threader
 import io.github.asterismo.otternews.news.Topic
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.IOException
 
-data class ConnectionTest(val postingAllowed: Boolean, val authenticated: Boolean)
+data class ConnectionTest(val postingAllowed: Boolean, val authenticated: Boolean, val security: Security)
+
+/** El servidor vino configurado sin cifrar y todavía no se eligió cómo cifrarlo. */
+class UnencryptedServerException(name: String) : IOException("$name is not encrypted")
 
 /**
  * Talks to the servers and keeps the local cache up to date.
@@ -25,8 +31,18 @@ data class ConnectionTest(val postingAllowed: Boolean, val authenticated: Boolea
  */
 class NewsRepository(val store: Store) {
 
-    private val clients = HashMap<Long, NntpClient>()
-    private val mutex = Mutex()
+    /** Lo que se habló con los servidores, sin contraseñas ni mensajes. Vive solo en memoria. */
+    val log = NetLog()
+
+    /** Un servidor lento no frena a los demás: cada uno tiene su turno. */
+    private class Slot {
+        val mutex = Mutex()
+        var client: NntpClient? = null
+    }
+
+    private val slots = ConcurrentHashMap<Long, Slot>()
+
+    private fun slot(id: Long): Slot = slots.getOrPut(id) { Slot() }
 
     /** How many articles to fetch the first time a group is opened. */
     var initialArticles = 300
@@ -120,51 +136,62 @@ class NewsRepository(val store: Store) {
     suspend fun testConnection(s: Server): ConnectionTest = io {
         val c = open(s)
         try {
-            ConnectionTest(c.postingAllowed, c.authenticated)
+            ConnectionTest(c.postingAllowed, c.authenticated, c.security)
         } finally {
             c.close()
         }
     }
 
     suspend fun disconnect(serverId: Long) {
-        mutex.withLock {
-            withContext(Dispatchers.IO) { clients.remove(serverId)?.close() }
-        }
-    }
-
-    suspend fun closeAll() {
-        mutex.withLock {
-            withContext(Dispatchers.IO) {
-                clients.values.forEach { it.close() }
-                clients.clear()
+        val slot = slots[serverId] ?: return
+        slot.mutex.withLock {
+            io {
+                slot.client?.close()
+                slot.client = null
             }
         }
     }
+
+    suspend fun closeAll() = slots.keys.toList().forEach { disconnect(it) }
 
     // ---------------------------------------------------------------- internals
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
-    private suspend fun <T> withClient(server: Server, block: (NntpClient) -> T): T =
-        mutex.withLock { withContext(Dispatchers.IO) { runWithRetry(server, block) } }
+    private suspend fun <T> withClient(server: Server, block: (NntpClient) -> T): T {
+        val slot = slot(server.id)
+        return slot.mutex.withLock { io { runWithRetry(slot, server, block) } }
+    }
 
     /** Run [block]; if the connection had gone stale, reconnect once and retry. */
-    private fun <T> runWithRetry(server: Server, block: (NntpClient) -> T): T {
-        val first = client(server)
+    private fun <T> runWithRetry(slot: Slot, server: Server, block: (NntpClient) -> T): T {
+        slot.client?.takeIf { it.isConnected }?.let { old ->
+            try {
+                return block(old)
+            } catch (e: NntpException) {
+                throw e
+            } catch (_: IOException) {
+                old.close()
+            }
+        }
+        slot.client = null
+        val c = open(server)
+        slot.client = c
+        if (server.id != 0L && c.security != server.security) store.setSecurity(server.id, c.security)
         return try {
-            block(first)
+            block(c)
         } catch (e: IOException) {
-            if (e is NntpException) throw e
-            clients.remove(server.id)?.close()
-            block(client(server))
+            if (e !is NntpException) {
+                c.close()
+                slot.client = null
+            }
+            throw e
         }
     }
 
-    private fun client(server: Server): NntpClient =
-        clients[server.id]?.takeIf { it.isConnected } ?: open(server).also { clients[server.id] = it }
-
     private fun open(s: Server): NntpClient {
-        val c = NntpClient(s.host.trim(), s.port, s.security)
+        val security = s.security ?: throw UnencryptedServerException(s.name)
+        val c = NntpClient(s.host.trim(), s.port, security, s.acceptedCert, log, s.name)
         if (s.username.isNotBlank()) c.credentials = s.username to s.password
         try {
             c.connect()

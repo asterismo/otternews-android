@@ -10,7 +10,10 @@ servidores del tildeverso. Es la versión Android de
 ## Qué hace hoy
 
 - Varios servidores, cada uno con su nombre, correo y firma
-- SSL/TLS o STARTTLS, con usuario y contraseña si el servidor los pide
+- Servidores ya cargados: tilde.club, tilde.green y Eternal September
+- Siempre cifrado, con SSL/TLS o STARTTLS: si el puerto habla el otro, cambia solo, y nunca sigue sin cifrar
+- Certificados verificados con su nombre, o aceptados a mano por su huella SHA-256
+- Registro de conexiones, sin contraseñas ni mensajes
 - Lista de grupos con descripciones, búsqueda y suscripciones
 - Temas como en un foro: asunto, autor, respuestas, última actividad y no leídos
 - Búsqueda de temas por asunto, autor o texto de los mensajes ya abiertos
@@ -22,8 +25,6 @@ En inglés, español, portugués, francés, italiano y alemán. Desde Android 8.
 
 ## Qué falta para la 0.1.0
 
-- Aceptar certificados por su huella SHA-256, y dejar de admitir conexiones sin cifrar
-- Servidores ya cargados: tilde.club, tilde.green y Eternal September
 - Marcas de leído compatibles con las del escritorio (`.newsrc`)
 - Buscar dentro del tema y en todos los grupos
 - Borradores, y responder al autor por correo
@@ -48,7 +49,7 @@ El protocolo está en `news/`, en Kotlin sin nada de Android, así que se prueba
 Una parte usa el servidor de juguete de OtterNews de escritorio, que se compila en C:
 
 ```sh
-sudo apt install build-essential libglib2.0-dev
+sudo apt install build-essential openssl libglib2.0-dev glib-networking
 .github/scripts/nntpd.sh /tmp/nntpd
 NNTPD_PORT=11119 ./gradlew -p news test
 ```

@@ -19,8 +19,11 @@ import io.github.asterismo.otternews.data.GroupRow
 import io.github.asterismo.otternews.data.NewsRepository
 import io.github.asterismo.otternews.data.Server
 import io.github.asterismo.otternews.data.Store
+import io.github.asterismo.otternews.data.UnencryptedServerException
 import io.github.asterismo.otternews.news.NntpException
+import io.github.asterismo.otternews.news.NoEncryptionException
 import io.github.asterismo.otternews.news.Topic
+import io.github.asterismo.otternews.news.UntrustedCertificateException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -34,7 +37,8 @@ import kotlinx.coroutines.runBlocking
 sealed interface Screen {
     data object Servers : Screen
     data object About : Screen
-    data class EditServer(val server: Server?) : Screen
+    data object Log : Screen
+    class EditServer(val form: ServerForm) : Screen
     data class Groups(val server: Server) : Screen
     data class Topics(val server: Server, val group: GroupRow) : Screen
     data class TopicView(val server: Server, val group: GroupRow, val topic: Topic) : Screen
@@ -65,6 +69,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun popTo(predicate: (Screen) -> Boolean) {
         while (stack.size > 1 && !predicate(stack.last())) stack.removeAt(stack.size - 1)
     }
+
+    fun editServer(s: Server?) = push(Screen.EditServer(ServerForm(this, s)))
 
     fun needsSync(server: Server, group: String): Boolean {
         val t = lastSync["${server.id}/$group"] ?: return true
@@ -105,6 +111,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         is UnknownHostException -> text(R.string.error_unknown_host)
         is SocketTimeoutException -> text(R.string.error_timeout)
         is ConnectException -> text(R.string.error_connect)
+        is UntrustedCertificateException -> text(R.string.error_certificate, e.host)
+        is NoEncryptionException -> text(R.string.error_no_encryption)
+        is UnencryptedServerException -> text(R.string.server_unencrypted)
         is SSLException -> text(R.string.error_tls, e.message.orEmpty())
         is NntpException -> when (e.code) {
             411 -> text(R.string.error_no_group)

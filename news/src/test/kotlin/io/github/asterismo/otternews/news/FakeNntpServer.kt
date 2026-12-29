@@ -6,22 +6,32 @@
 package io.github.asterismo.otternews.news
 
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.file.Files
+import java.security.KeyStore
+import java.security.cert.X509Certificate
 import java.util.Collections
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 
 /**
  * Tiny scripted NNTP server for tests: one group, a few articles, optional auth.
- * Speaks just enough RFC 3977 for the client.
+ * Speaks just enough RFC 3977 for the client, with real TLS. The certificate is for «localhost».
  */
 class FakeNntpServer(
     private val articles: List<String>, // raw articles, "\n" line ends; article number = index + 1
     private val requireAuthForPost: Boolean = true,
     private val user: String = "ana",
     private val pass: String = "secreto",
+    private val security: Security = Security.STARTTLS,
+    private val offerStartTls: Boolean = true,
+    private val inject: String = "",
 ) : AutoCloseable {
     private val server = ServerSocket(0)
     val port: Int get() = server.localPort
@@ -32,14 +42,20 @@ class FakeNntpServer(
         thread(isDaemon = true) {
             while (!server.isClosed) {
                 val s = runCatching { server.accept() }.getOrNull() ?: break
-                thread(isDaemon = true) { handle(s) }
+                thread(isDaemon = true) { runCatching { handle(s) } }
             }
         }
     }
 
-    private fun handle(s: Socket) = s.use {
-        val input = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-        val out = s.getOutputStream()
+    private fun tls(s: Socket): SSLSocket = (context.socketFactory.createSocket(s, null, s.port, true) as SSLSocket).apply {
+        useClientMode = false
+        startHandshake()
+    }
+
+    private fun handle(raw: Socket) = raw.use {
+        var s = if (security == Security.TLS) tls(raw) else raw
+        var input = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+        var out = s.getOutputStream()
         var authed = false
         var pendingUser: String? = null
         out.line("200 fake.tilde ready, posting allowed")
@@ -49,7 +65,16 @@ class FakeNntpServer(
             val word = cmd.substringBefore(' ').uppercase()
             val arg = cmd.substringAfter(' ', "")
             when (word) {
-                "CAPABILITIES" -> out.block("101 Capability list:", listOf("VERSION 2", "READER", "OVER", "POST", "AUTHINFO USER", "LIST ACTIVE NEWSGROUPS"))
+                "CAPABILITIES" -> out.block("101 Capability list:", listOfNotNull(
+                    "VERSION 2", "READER", "OVER", "POST", "LIST ACTIVE NEWSGROUPS",
+                    if (s is SSLSocket) "AUTHINFO USER" else if (offerStartTls) "STARTTLS" else null,
+                ))
+                "STARTTLS" -> if (!offerStartTls) out.line("502 no") else {
+                    out.line("382 go on" + if (inject.isEmpty()) "" else "\r\n$inject")
+                    s = tls(raw)
+                    input = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+                    out = s.getOutputStream()
+                }
                 "MODE" -> out.line("200 posting allowed")
                 "LIST" -> when (arg.uppercase()) {
                     "", "ACTIVE" -> out.block("215 list follows", listOf("tilde.test ${articles.size} 1 y", "tilde.meta 0 1 n"))
@@ -121,4 +146,35 @@ class FakeNntpServer(
     }
 
     override fun close() = server.close()
+
+    companion object {
+        /** Un certificado recién hecho para «localhost», para no guardar una clave privada en el repo. */
+        private val store: KeyStore by lazy {
+            val dir = Files.createTempDirectory("otternews").toFile()
+            val f = File(dir, "nntp.p12")
+            val keytool = File(System.getProperty("java.home"), "bin/keytool").path
+            val p = ProcessBuilder(
+                keytool, "-genkeypair", "-keyalg", "EC", "-alias", "nntp", "-dname", "CN=localhost",
+                "-ext", "san=dns:localhost", "-storetype", "PKCS12", "-storepass", "prueba", "-keystore", f.path,
+            ).redirectErrorStream(true).start()
+            val said = p.inputStream.bufferedReader().readText()
+            check(p.waitFor() == 0) { said }
+            KeyStore.getInstance("PKCS12").apply { f.inputStream().use { load(it, "prueba".toCharArray()) } }
+                .also { dir.deleteRecursively() }
+        }
+
+        private val context: SSLContext by lazy {
+            val k = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, "prueba".toCharArray()) }
+            SSLContext.getInstance("TLS").apply { init(k.keyManagers, null, null) }
+        }
+
+        val fingerprint: String by lazy { Tls.fingerprint(store.getCertificate("nntp") as X509Certificate) }
+
+        val trust by lazy {
+            Tls.trustOf(KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+                load(null)
+                setCertificateEntry("nntp", store.getCertificate("nntp"))
+            })
+        }
+    }
 }
