@@ -25,13 +25,16 @@ jobs:
       - name: Levantar un servidor de noticias
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libglib2.0-dev glib-networking
+          sudo apt-get install -y -qq --no-install-recommends libglib2.0-dev glib-networking libgtk2.0-dev libxml2-dev
           .github/scripts/nntpd.sh /tmp/nntpd
+          # Y lo que lee y escribe sus respaldos, con el mismo código.
+          .github/scripts/respaldo.sh /tmp/nntpd
 
       - name: Pruebas
         shell: bash
         env:
           NNTPD_PORT: 11119
+          RESPALDO: /tmp/nntpd/respaldo
         run: ./gradlew --no-daemon --console=plain :news:test 2>&1 | tee news.log
 
       - name: Anotar los errores
@@ -78,9 +81,13 @@ jobs:
             echo "::notice title=APK firmado::Clave $clave, certificado SHA-256 $huella"
           fi
 
+      - name: Versión reducida, para probarla en el emulador
+        shell: bash
+        run: ./gradlew --no-daemon --console=plain -PprobarReducida :app:assembleReducida :app:assembleReducidaAndroidTest 2>&1 | tee reducida.log
+
       - name: Anotar los errores
         if: failure()
-        run: python3 .github/scripts/anotar.py app.log release.log
+        run: python3 .github/scripts/anotar.py app.log release.log reducida.log
 
       - uses: actions/upload-artifact@v4
         with:
@@ -96,28 +103,53 @@ jobs:
           retention-days: 3
 
       - uses: actions/upload-artifact@v4
+        with:
+          name: reducida
+          path: app/build/outputs/apk/reducida/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pruebas-reducida
+          path: app/build/outputs/apk/androidTest/reducida/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
         if: hashFiles('app/build/outputs/apk/release/app-release.apk') != ''
         with:
           name: OtterNews
           path: app/build/outputs/apk/release/app-release.apk
 
   abre:
-    name: En el emulador
+    name: En el emulador (${{ matrix.version }})
     needs: app
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: desarrollo
+            apk: OtterNews-debug
+            pruebas: pruebas
+          - version: reducida
+            apk: reducida
+            pruebas: pruebas-reducida
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: OtterNews-debug
+          name: ${{ matrix.apk }}
           path: apk
       - uses: actions/download-artifact@v4
         with:
-          name: pruebas
+          name: ${{ matrix.pruebas }}
           path: pruebas
       # La firmada, tal cual se publica: se instala y tiene que abrir. Sin los secretos no está.
       - uses: actions/download-artifact@v4
+        if: matrix.version == 'reducida'
         continue-on-error: true
         with:
           name: OtterNews

@@ -45,7 +45,18 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.findByName("release")
         }
+        // La de publicación, con lo justo para poder correrle las pruebas: OpenPGP queda reducido igual.
+        create("reducida") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".debug"
+            signingConfig = signingConfigs.getByName("debug")
+            proguardFiles("proguard-pruebas.pro")
+            testProguardFiles("proguard-androidtest.pro")
+        }
     }
+
+    // Con -PprobarReducida las pruebas del emulador se arman para esa versión.
+    if (project.hasProperty("probarReducida")) testBuildType = "reducida"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -58,6 +69,11 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    packaging {
+        // Los jar de OpenPGP repiten archivos que en Android no hacen falta.
+        resources.excludes += listOf("META-INF/versions/**", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES")
     }
 
     lint {
