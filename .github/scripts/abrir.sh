@@ -18,10 +18,14 @@ abrir() {
         exit 1
     fi
     # Un emulador recién arrancado puede tener un cartel del sistema encima un rato.
-    for _ in $(seq 8); do
+    for _ in $(seq 12); do
         adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
         ui=$(adb shell cat /sdcard/ui.xml 2>/dev/null || true)
-        case $ui in *OtterNews*) return 0 ;; esac
+        case $ui in
+            *OtterNews*) return 0 ;;
+            # El inicio de Android a veces no responde recién arrancado, y su cartel tapa la app: se lo cierra.
+            *"Pixel Launcher isn"*) adb shell am force-stop com.google.android.apps.nexuslauncher ;;
+        esac
         sleep 5
     done
     visto=$(grep -oE '(text|package)="[^"]+"' <<< "$ui" | sort -u | head -n 30 | paste -sd' ' || true)
