@@ -17,11 +17,16 @@ abrir() {
         echo "::error title=La app se cierra al abrir ($2)::${msg//$'\n'/'%0A'}"
         exit 1
     fi
-    adb shell uiautomator dump /sdcard/ui.xml >/dev/null
-    if ! adb shell cat /sdcard/ui.xml | grep -q OtterNews; then
-        echo "::error title=La pantalla de inicio no aparece ($2)::No se encontró el título en la pantalla."
-        exit 1
-    fi
+    # Un emulador recién arrancado puede tener un cartel del sistema encima un rato.
+    for _ in $(seq 8); do
+        adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+        ui=$(adb shell cat /sdcard/ui.xml 2>/dev/null || true)
+        case $ui in *OtterNews*) return 0 ;; esac
+        sleep 5
+    done
+    visto=$(grep -oE '(text|package)="[^"]+"' <<< "$ui" | sort -u | head -n 30 | paste -sd' ' || true)
+    echo "::error title=La pantalla de inicio no aparece ($2)::Se ve: ${visto//'%'/'%25'}"
+    exit 1
 }
 
 if [ -f firmado/app-release.apk ]; then
