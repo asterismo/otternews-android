@@ -90,7 +90,7 @@ class RecorridoTest {
 
         icon(R.string.more_options)
         tap(s(R.string.log))
-        wait("STARTTLS")
+        wait("GROUP tilde.programacion")
         icon(R.string.back)
 
         tap("tilde.programacion")
