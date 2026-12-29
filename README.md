@@ -13,7 +13,6 @@ servidores del tildeverso. Es la versión Android de
 Es la compilación más reciente, firmada y probada en el emulador. Se reemplaza sola con cada cambio y se
 instala encima de la anterior sin perder nada. La fecha y la suma SHA-256 están en
 [su página](https://github.com/asterismo/otternews-android/releases/tag/ultimo).
-El enlace empieza a funcionar cuando esté cargada la clave de firma.
 
 ## Qué hace
 
