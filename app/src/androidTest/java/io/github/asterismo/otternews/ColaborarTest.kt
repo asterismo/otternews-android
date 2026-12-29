@@ -67,14 +67,14 @@ class ColaborarTest {
         runBlocking { app.repo.saveServer(Server(0, "Nutria", "nutria.test", 563, null)) }
         rule.waitUntilAtLeastOneExists(hasText("Nutria"), 30_000)
         rule.runOnUiThread { support.url = "" }
-        rule.onNodeWithText(s(R.string.support_ask)).assertDoesNotExist()
+        rule.onNodeWithText(s(R.string.support_invite)).assertDoesNotExist()
         rule.runOnUiThread { support.url = "https://colaborar.invalid/" }
-        rule.waitUntilAtLeastOneExists(hasText(s(R.string.support_ask)), 10_000)
+        rule.waitUntilAtLeastOneExists(hasText(s(R.string.support_invite)), 10_000)
         rule.onNodeWithText(s(R.string.support)).performClick()
         rule.waitUntilAtLeastOneExists(hasText(s(R.string.support_paypal)), 10_000)
         rule.onNode(hasContentDescription(s(R.string.back))).performClick()
         rule.waitUntilAtLeastOneExists(hasText("Nutria"), 10_000)
-        rule.onNodeWithText(s(R.string.support_ask)).assertDoesNotExist()
+        rule.onNodeWithText(s(R.string.support_invite)).assertDoesNotExist()
         support.opened(300)
         assertFalse(support.asking)
     }

@@ -250,10 +250,11 @@
     <string name="pref_check_open">Open the settings</string>
     <string name="pref_wifi">Download whole groups only over Wi-Fi</string>
     <string name="support">Contribute</string>
-    <string name="support_text">OtterNews is free software, without ads or tracking. If you find it useful, you can contribute to its development. It is voluntary: the app works the same if you don’t.</string>
+    <string name="support_text">OtterNews is free software, with no ads and no tracking. If you find it useful, you can contribute to its development.</string>
+    <string name="support_optional">It is voluntary: the app works the same either way.</string>
     <string name="support_paypal">Contribute with PayPal</string>
-    <string name="support_ask">Is OtterNews useful to you? It is free and has no ads. If you like, you can contribute to its development.</string>
-    <string name="support_later">Not now</string>
+    <string name="support_invite">Do you find OtterNews useful? It is free software, with no ads. If you like, you can contribute to its development.</string>
+    <string name="support_not_now">Not now</string>
     <plurals name="replies">
         <item quantity="one">%d reply</item>
         <item quantity="other">%d replies</item>

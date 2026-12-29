@@ -249,10 +249,11 @@
     <string name="pref_check_open">Abrir los ajustes</string>
     <string name="pref_wifi">Bajar los grupos enteros solo por Wi-Fi</string>
     <string name="support">Colaborar</string>
-    <string name="support_text">OtterNews es software libre, sin publicidad ni seguimiento. Si te sirve, podés colaborar con su desarrollo. Es voluntario: la app funciona igual sin colaborar.</string>
+    <string name="support_text">OtterNews es software libre, sin publicidad ni seguimiento. Si te sirve, podés colaborar con su desarrollo.</string>
+    <string name="support_optional">Es voluntario: la app funciona igual sin colaborar.</string>
     <string name="support_paypal">Colaborar con PayPal</string>
-    <string name="support_ask">¿Te sirve OtterNews? Es libre y sin publicidad. Si querés, podés colaborar con su desarrollo.</string>
-    <string name="support_later">Ahora no</string>
+    <string name="support_invite">¿Te sirve OtterNews? Es libre y sin publicidad. Si querés, podés colaborar con su desarrollo.</string>
+    <string name="support_not_now">Ahora no</string>
     <plurals name="replies">
         <item quantity="one">%d respuesta</item>
         <item quantity="many">%d respuestas</item>

@@ -35,6 +35,7 @@ fun SupportScreen(vm: MainViewModel) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(stringResource(R.string.support_text), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.support_optional), style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { vm.open(vm.support.url) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.support_paypal)) }
         }
     }
@@ -48,9 +49,9 @@ fun SupportCard(vm: MainViewModel) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Text(stringResource(R.string.support_ask), Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.support_invite), Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp), style = MaterialTheme.typography.bodyMedium)
         Row(Modifier.align(Alignment.End).padding(horizontal = 6.dp)) {
-            TextButton(onClick = { vm.support.done() }) { Text(stringResource(R.string.support_later)) }
+            TextButton(onClick = { vm.support.done() }) { Text(stringResource(R.string.support_not_now)) }
             TextButton(onClick = { vm.openSupport() }) { Text(stringResource(R.string.support)) }
         }
     }

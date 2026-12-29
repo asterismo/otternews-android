@@ -249,10 +249,11 @@
     <string name="pref_check_open">Ouvrir les réglages</string>
     <string name="pref_wifi">Télécharger les groupes entiers seulement en Wi-Fi</string>
     <string name="support">Contribuer</string>
-    <string name="support_text">OtterNews est un logiciel libre, sans publicité ni pistage. S’il vous est utile, vous pouvez contribuer à son développement. C’est facultatif : l’application fonctionne de la même façon sans cela.</string>
+    <string name="support_text">OtterNews est un logiciel libre, sans publicité ni pistage. S’il vous est utile, vous pouvez contribuer à son développement.</string>
+    <string name="support_optional">C’est facultatif : l’application fonctionne de la même façon sans contribution.</string>
     <string name="support_paypal">Contribuer avec PayPal</string>
-    <string name="support_ask">OtterNews vous est utile ? C’est un logiciel libre et sans publicité. Si vous le souhaitez, vous pouvez contribuer à son développement.</string>
-    <string name="support_later">Pas maintenant</string>
+    <string name="support_invite">OtterNews vous est utile ? C’est un logiciel libre et sans publicité. Si vous le souhaitez, vous pouvez contribuer à son développement.</string>
+    <string name="support_not_now">Pas maintenant</string>
     <plurals name="replies">
         <item quantity="one">%d réponse</item>
         <item quantity="many">%d réponses</item>
