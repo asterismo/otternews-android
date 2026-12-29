@@ -166,9 +166,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun openNews(u: NewsUrl) = launch {
         val all = repo.servers.first { it != null }.orEmpty()
         val at = u.host
-        if (u.messageId != null) {
-            val found = repo.locate(u.messageId, at?.takeIf { h -> all.any { it.host.equals(h, ignoreCase = true) } })
-            if (found == null) message = text(R.string.link_not_found) else push(Screen.TopicView(found.first, found.second, u.messageId))
+        val id = u.messageId
+        if (id != null) {
+            val found = repo.locate(id, at?.takeIf { h -> all.any { it.host.equals(h, ignoreCase = true) } })
+            if (found == null) message = text(R.string.link_not_found) else push(Screen.TopicView(found.first, found.second, id))
             return@launch
         }
         val group = u.group
