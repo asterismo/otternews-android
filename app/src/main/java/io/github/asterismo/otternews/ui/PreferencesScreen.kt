@@ -43,6 +43,8 @@ fun PreferencesScreen(vm: MainViewModel) {
             Toggle(s.unreadOnly, { set(s.copy(unreadOnly = it)) }, R.string.pref_unread_only)
             Toggle(s.expandQuotes, { set(s.copy(expandQuotes = it)) }, R.string.pref_expand_quotes)
             Toggle(s.mono, { set(s.copy(mono = it)) }, R.string.pref_mono)
+            Heading(R.string.pref_writing)
+            Toggle(s.wrap, { set(s.copy(wrap = it)) }, R.string.pref_wrap)
             Heading(R.string.pref_download)
             Choice(R.string.pref_initial, listOf(100, 300, 1000, 5000), s.initialArticles, { it.toString() }) { set(s.copy(initialArticles = it)) }
             val never = stringResource(R.string.never)

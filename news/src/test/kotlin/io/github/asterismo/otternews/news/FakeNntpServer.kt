@@ -32,9 +32,12 @@ class FakeNntpServer(
     private val security: Security = Security.STARTTLS,
     private val offerStartTls: Boolean = true,
     private val inject: String = "",
+    /** Corta la conexión la primera vez que recibe un mensaje, después de guardarlo o sin guardarlo. */
+    private val dropAfterPost: Boolean? = null,
 ) : AutoCloseable {
     private val server = ServerSocket(0)
     val port: Int get() = server.localPort
+    @Volatile private var dropped = false
     val posted: MutableList<String> = CopyOnWriteArrayList()
     val commands: MutableList<String> = CopyOnWriteArrayList()
 
@@ -109,9 +112,20 @@ class FakeNntpServer(
                         if (l == ".") break
                         lines += if (l.startsWith("..")) l.substring(1) else l
                     }
-                    posted += lines.joinToString("\n")
+                    val article = lines.joinToString("\n")
+                    if (dropAfterPost != null && !dropped) {
+                        dropped = true
+                        if (dropAfterPost) posted += article
+                        return@use
+                    }
+                    if (posted.any { header(it, "Message-ID") == header(article, "Message-ID") }) {
+                        out.line("441 435 Duplicate")
+                        continue
+                    }
+                    posted += article
                     out.line("240 article received")
                 }
+                "STAT" -> out.line(if ((posted + articles).any { header(it, "Message-ID") == arg }) "223 0 $arg" else "430 no such article")
                 "QUIT" -> { out.line("205 bye"); break }
                 else -> out.line("500 what?")
             }

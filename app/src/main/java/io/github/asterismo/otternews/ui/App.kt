@@ -61,12 +61,13 @@ fun OtterNewsApp(vm: MainViewModel) {
                 Screen.Log -> LogScreen(vm)
                 Screen.About -> AboutScreen(vm)
                 Screen.Preferences -> PreferencesScreen(vm)
+                Screen.Drafts -> DraftsScreen(vm)
                 Screen.Search -> SearchScreen(vm)
                 is Screen.EditServer -> EditServerScreen(vm, s.form)
                 is Screen.Groups -> GroupsScreen(vm, s.serverId)
                 is Screen.Topics -> TopicsScreen(vm, s.serverId, s.group)
                 is Screen.TopicView -> TopicScreen(vm, s)
-                is Screen.Compose -> ComposeScreen(vm, s.server, s.group, s.replyTo)
+                is Screen.Compose -> ComposeScreen(vm, s.form)
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))

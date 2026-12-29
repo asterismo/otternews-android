@@ -55,7 +55,8 @@ sealed interface Screen {
 
     /** [query] viene de una búsqueda: se resalta en el tema. */
     class TopicView(val serverId: Long, val group: String, val messageId: String, val query: String = "") : Screen
-    class Compose(val server: Server, val group: GroupRow, val replyTo: String?) : Screen
+    data object Drafts : Screen
+    class Compose(val form: ComposeForm) : Screen
 }
 
 /** Una pantalla en la pila. Con [id] guarda su estado mientras esté. */
@@ -122,6 +123,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun unsubscribe(g: GroupRow) = launch { repo.setSubscribed(g.serverId, g.name, false) }
 
     fun markAllRead(serverId: Long, group: String) = launch { repo.markAllRead(serverId, group) }
+
+    /** Escribir en [group]: una respuesta a [replyTo], o un tema nuevo si es "". Si había un borrador, sigue ese. */
+    fun compose(serverId: Long, group: String, replyTo: String = "") = launch {
+        val s = server(serverId) ?: return@launch
+        push(Screen.Compose(ComposeForm(this@MainViewModel, s, repo.group(serverId, group), replyTo)))
+    }
 
     /** Una dirección tocada en un mensaje. */
     fun open(url: String) {

@@ -72,6 +72,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.asterismo.otternews.R
 import io.github.asterismo.otternews.data.GroupRow
+import io.github.asterismo.otternews.news.Article
+import io.github.asterismo.otternews.news.Posting
 import io.github.asterismo.otternews.news.Block
 import io.github.asterismo.otternews.news.Blocks
 import io.github.asterismo.otternews.news.BodySegments
@@ -87,7 +89,7 @@ import kotlinx.coroutines.launch
 private data class Hit(val post: Int, val block: Int, val range: IntRange)
 
 /** Un mensaje del tema: lo que se bajó, o por qué no se pudo. */
-private class Loaded(val blocks: List<Block>?, val error: String?)
+private class Loaded(val article: Article?, val blocks: List<Block>?, val error: String?)
 
 @Composable
 fun TopicScreen(vm: MainViewModel, screen: Screen.TopicView) {
@@ -133,9 +135,9 @@ fun TopicScreen(vm: MainViewModel, screen: Screen.TopicView) {
             val id = p.overview.messageId
             if (loaded[id]?.blocks != null) continue
             loaded[id] = try {
-                Loaded(Blocks.of(vm.repo.article(server, screen.serverId, id).body), null)
+                vm.repo.article(server, screen.serverId, id).let { Loaded(it, Blocks.of(it.body), null) }
             } catch (e: IOException) {
-                Loaded(null, vm.friendly(e))
+                Loaded(null, null, vm.friendly(e))
             }
         }
     }
@@ -227,8 +229,9 @@ fun TopicScreen(vm: MainViewModel, screen: Screen.TopicView) {
                         inReplyTo = p.parent?.takeIf { !settings.tree && it != posts.getOrNull(i - 1)?.overview }?.author,
                         look = Look(settings.mono, settings.expandQuotes, if (searching) query else "", hit?.takeIf { it.post == i }?.let { it.block to it.range }, jump, vm::open),
                         onReply = if (row?.postingAllowed == true && server != null) {
-                            { vm.push(Screen.Compose(server, row!!, replyTo = p.overview.messageId)) }
+                            { vm.compose(screen.serverId, screen.group, p.overview.messageId) }
                         } else null,
+                        onMail = loaded[p.overview.messageId]?.article?.let { Posting.mailto(it) }?.let { { vm.open(it) } },
                     )
                 }
             }
@@ -257,6 +260,7 @@ private fun PostCard(
     inReplyTo: String?,
     look: Look,
     onReply: (() -> Unit)?,
+    onMail: (() -> Unit)?,
 ) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         repeat(indent) {
@@ -307,9 +311,10 @@ private fun PostCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (onReply != null && blocks != null) {
+                if ((onReply != null || onMail != null) && blocks != null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onReply) { Text(stringResource(R.string.reply)) }
+                        if (onMail != null) TextButton(onClick = onMail) { Text(stringResource(R.string.reply_mail)) }
+                        if (onReply != null) TextButton(onClick = onReply) { Text(stringResource(R.string.reply)) }
                     }
                 }
             }

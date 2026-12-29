@@ -179,7 +179,7 @@ private fun CertificateDialog(c: UntrustedCertificateException, onAccept: () -> 
 }
 
 @Composable
-private fun Note(text: String, bad: Boolean = false) = Text(
+fun Note(text: String, bad: Boolean = false) = Text(
     text, style = MaterialTheme.typography.bodySmall,
     color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
 )

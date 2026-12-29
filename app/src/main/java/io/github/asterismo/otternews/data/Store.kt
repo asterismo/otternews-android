@@ -51,11 +51,27 @@ data class GroupRow(
     }
 }
 
+/** Lo que se está escribiendo. Hay uno por mensaje que se responde, y uno por grupo para temas nuevos. */
+data class Draft(
+    val serverId: Long,
+    val group: String,
+    /** El Message-ID de lo que se responde, o "". */
+    val replyTo: String = "",
+    val newsgroups: String = "",
+    val followupTo: String = "",
+    val subject: String = "",
+    val body: String = "",
+    val references: List<String> = emptyList(),
+    /** Con qué Message-ID se intentó publicar, si se intentó y no se sabe si llegó. */
+    val attempted: String? = null,
+    val updated: Long = 0,
+)
+
 /**
  * La copia local: servidores, lista de grupos, encabezados, artículos como llegaron y el .newsrc de cada servidor.
  * SQLite a mano, sin generar código: el esquema es chico.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 3) {
+class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -67,7 +83,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
                 signature TEXT NOT NULL DEFAULT '', accepted_cert TEXT, organization TEXT NOT NULL DEFAULT '')""",
         )
         createCache(db)
+        createDrafts(db)
     }
+
+    private fun createDrafts(db: SQLiteDatabase) = db.execSQL(
+        """CREATE TABLE draft (
+            server_id INTEGER NOT NULL, grp TEXT NOT NULL, reply_to TEXT NOT NULL, newsgroups TEXT NOT NULL,
+            followup_to TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, refs TEXT NOT NULL, attempted TEXT,
+            updated INTEGER NOT NULL, PRIMARY KEY (server_id, grp, reply_to))""",
+    )
 
     private fun createCache(db: SQLiteDatabase) {
         db.execSQL(
@@ -107,6 +131,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
                 })
             }
         }
+        if (oldVersion < 4) createDrafts(db)
     }
 
     // ------------------------------------------------------------------ servers
@@ -153,7 +178,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         val db = writableDatabase
         val arg = arrayOf(id.toString())
         db.transaction {
-            for (t in listOf("grp", "overview", "article", "newsrc")) delete(t, "server_id = ?", arg)
+            for (t in listOf("grp", "overview", "article", "newsrc", "draft")) delete(t, "server_id = ?", arg)
             delete("server", "id = ?", arg)
         }
     }
@@ -294,6 +319,29 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
     /** El cifrado que terminó andando, si no era el que se había elegido. */
     fun setSecurity(id: Long, security: Security) {
         writableDatabase.update("server", ContentValues().apply { put("security", security.name) }, "id = ?", arrayOf(id.toString()))
+    }
+
+    // --------------------------------------------------------------- borradores
+
+    fun drafts(): List<Draft> = readableDatabase.rawQuery("SELECT * FROM draft ORDER BY updated DESC", null).use { c ->
+        c.map {
+            Draft(
+                c.long("server_id"), c.str("grp"), c.str("reply_to"), c.str("newsgroups"), c.str("followup_to"), c.str("subject"), c.str("body"),
+                c.str("refs").split(' ').filter { it.isNotEmpty() }, c.str("attempted").ifEmpty { null }, c.long("updated"),
+            )
+        }
+    }
+
+    fun saveDraft(d: Draft) {
+        writableDatabase.insertWithOnConflict("draft", null, ContentValues().apply {
+            put("server_id", d.serverId); put("grp", d.group); put("reply_to", d.replyTo); put("newsgroups", d.newsgroups)
+            put("followup_to", d.followupTo); put("subject", d.subject); put("body", d.body); put("refs", d.references.joinToString(" "))
+            put("attempted", d.attempted); put("updated", d.updated)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun deleteDraft(d: Draft) {
+        writableDatabase.delete("draft", "server_id = ? AND grp = ? AND reply_to = ?", arrayOf(d.serverId.toString(), d.group, d.replyTo))
     }
 
     // ------------------------------------------------------------------ helpers

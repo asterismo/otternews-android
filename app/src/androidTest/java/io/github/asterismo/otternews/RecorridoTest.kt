@@ -105,6 +105,10 @@ class RecorridoTest {
         val wrote = s(R.string.word_wrote).substringAfter("%1\$s").trim()
         wait(wrote)
         rule.onNode(hasSetTextAction() and hasText(wrote, substring = true)).performTextInput("Respuesta desde el emulador")
+        // Salir lo deja en los borradores, y responder de nuevo lo retoma.
+        icon(R.string.back)
+        tap(s(R.string.reply))
+        wait("Respuesta desde el emulador")
         icon(R.string.send)
         rule.waitUntilDoesNotExist(hasText(s(R.string.compose_note)), 30_000)
         icon(R.string.back)

@@ -158,7 +158,7 @@ fun TopicsScreen(vm: MainViewModel, serverId: Long, group: String) {
             }
             if (row.postingAllowed && server != null) {
                 AddButton(Modifier.align(Alignment.BottomEnd), stringResource(R.string.new_topic)) {
-                    vm.push(Screen.Compose(server, row, replyTo = null))
+                    vm.compose(serverId, group)
                 }
             }
         }

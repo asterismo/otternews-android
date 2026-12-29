@@ -167,6 +167,9 @@ class NntpClient(
         return ArticleParser.join(readMultiline(MAX_ARTICLE))
     }
 
+    /** ¿El servidor ya tiene este Message-ID? */
+    fun exists(id: String): Boolean = exec("STAT $id").code == 223
+
     /** Post an article. [raw] is headers + blank line + body, with "\n" or "\r\n" line ends. */
     fun post(raw: String) {
         val r = exec("POST")

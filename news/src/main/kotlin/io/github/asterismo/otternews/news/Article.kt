@@ -376,7 +376,8 @@ object Replies {
         val sigAt = lines.indexOfLast { it == "-- " }
         val content = (if (sigAt >= 0) lines.subList(0, sigAt) else lines)
             .dropWhile { it.isBlank() }.dropLastWhile { it.isBlank() }
-        val quoted = content.joinToString("\n") { l ->
+        val note = Words.current.attachment.substringBefore("%")
+        val quoted = content.filterNot { note.isNotEmpty() && it.startsWith(note) }.joinToString("\n") { l ->
             when {
                 l.startsWith(">") -> ">$l"
                 l.isEmpty() -> ">"
@@ -398,7 +399,7 @@ data class Identity(
 object PostBuilder {
     const val USER_AGENT = "OtterNews/0.1 (Android)"
 
-    /** Build the raw article (headers + body). Message-ID is left to the server. */
+    /** Build the raw article (headers + body). Without [messageId] the server chooses one. */
     fun build(
         id: Identity,
         newsgroups: List<String>,
@@ -406,6 +407,8 @@ object PostBuilder {
         body: String,
         references: List<String> = emptyList(),
         date: java.util.Date = java.util.Date(),
+        followupTo: List<String> = emptyList(),
+        messageId: String? = null,
     ): String {
         require(id.email.isNotBlank()) { "An e-mail address is required in From" }
         require(newsgroups.isNotEmpty()) { "At least one newsgroup is required" }
@@ -417,6 +420,8 @@ object PostBuilder {
         header("Subject", MimeWords.encode(subject.trim().ifEmpty { Words.current.noSubject }))
         header("Date", Dates.format(date))
         if (references.isNotEmpty()) header("References", trimReferences(references).joinToString("\n "))
+        if (followupTo.isNotEmpty()) header("Followup-To", followupTo.joinToString(","))
+        if (messageId != null) header("Message-ID", messageId)
         if (id.organization.isNotBlank()) header("Organization", MimeWords.encode(id.organization.trim()))
         header("User-Agent", USER_AGENT)
         header("MIME-Version", "1.0")

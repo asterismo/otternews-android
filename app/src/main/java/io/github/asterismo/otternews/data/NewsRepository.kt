@@ -15,6 +15,7 @@ import io.github.asterismo.otternews.news.Newsrc
 import io.github.asterismo.otternews.news.NntpClient
 import io.github.asterismo.otternews.news.NntpException
 import io.github.asterismo.otternews.news.Overview
+import io.github.asterismo.otternews.news.Posting
 import io.github.asterismo.otternews.news.Security
 import io.github.asterismo.otternews.news.Threader
 import io.github.asterismo.otternews.news.Topic
@@ -258,8 +259,39 @@ class NewsRepository(context: Context) {
         return withContext(Dispatchers.Default) { ArticleParser.parse(raw) }
     }
 
-    suspend fun post(server: Server, raw: String) {
-        withClient(server) { c -> c.post(raw) }
+    /** Publica [raw], con su Message-ID [id]. [retry] es si ya se había intentado con el mismo. */
+    suspend fun post(server: Server, raw: String, id: String, retry: Boolean) {
+        val slot = slots.getOrPut(server.id) { Slot() }
+        slot.mutex.withLock {
+            io {
+                // Acá no se reintenta a ciegas: Posting se fija antes si llegó.
+                fun fresh() = open(server).also { slot.client = it }
+                Posting.send(slot.client?.takeIf { it.isConnected } ?: fresh(), raw, id, retry) {
+                    slot.client?.close()
+                    slot.client = null
+                    fresh()
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- borradores
+
+    private val draftLock = Mutex()
+
+    suspend fun drafts(): List<Draft> = io { store.drafts() }
+
+    suspend fun draft(serverId: Long, group: String, replyTo: String): Draft? =
+        drafts().firstOrNull { it.serverId == serverId && it.group == group && it.replyTo == replyTo }
+
+    suspend fun saveDraft(d: Draft) {
+        draftLock.withLock { io { store.saveDraft(d.copy(updated = System.currentTimeMillis())) } }
+        changed()
+    }
+
+    suspend fun deleteDraft(d: Draft) {
+        draftLock.withLock { io { store.deleteDraft(d) } }
+        changed()
     }
 
     // -------------------------------------------------------------------- buscar
