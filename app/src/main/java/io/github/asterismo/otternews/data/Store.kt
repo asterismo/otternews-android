@@ -11,8 +11,6 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.github.asterismo.otternews.news.ActiveGroup
-import io.github.asterismo.otternews.news.Article
-import io.github.asterismo.otternews.news.Headers
 import io.github.asterismo.otternews.news.Overview
 import io.github.asterismo.otternews.news.OverviewParser
 import io.github.asterismo.otternews.news.Security
@@ -31,22 +29,33 @@ data class Server(
     val signature: String = "",
     /** Huella SHA-256 del certificado que aceptó la persona. */
     val acceptedCert: String? = null,
+    val organization: String = "",
 )
 
+/** Un grupo de un servidor, o un canal RSS si [serverId] es [FEEDS]. */
 data class GroupRow(
     val serverId: Long,
     val name: String,
-    val description: String,
-    val subscribed: Boolean,
-    val postingAllowed: Boolean,
+    val description: String = "",
+    val subscribed: Boolean = false,
+    /** "y", "m" (moderado) o "n" (solo lectura). */
+    val status: String = "y",
     val unread: Int = 0,
-)
+) {
+    val moderated: Boolean get() = status.startsWith("m")
+    val postingAllowed: Boolean get() = status.startsWith("y") || moderated
+
+    companion object {
+        /** El «servidor» de los canales RSS. */
+        const val FEEDS = -1L
+    }
+}
 
 /**
- * Local cache: servers, the group list, overview lines, article bodies and read marks.
- * Plain SQLite on purpose (no annotation processing), the schema is small.
+ * La copia local: servidores, lista de grupos, encabezados, artículos como llegaron y el .newsrc de cada servidor.
+ * SQLite a mano, sin generar código: el esquema es chico.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 2) {
+class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -55,42 +64,56 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
                 name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, security TEXT NOT NULL,
                 username TEXT NOT NULL DEFAULT '', password TEXT NOT NULL DEFAULT '',
                 from_name TEXT NOT NULL DEFAULT '', from_email TEXT NOT NULL DEFAULT '',
-                signature TEXT NOT NULL DEFAULT '', accepted_cert TEXT)"""
+                signature TEXT NOT NULL DEFAULT '', accepted_cert TEXT, organization TEXT NOT NULL DEFAULT '')""",
         )
+        createCache(db)
+    }
+
+    private fun createCache(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE grp (
                 server_id INTEGER NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-                subscribed INTEGER NOT NULL DEFAULT 0, posting INTEGER NOT NULL DEFAULT 1,
-                PRIMARY KEY (server_id, name))"""
+                status TEXT NOT NULL DEFAULT 'y', PRIMARY KEY (server_id, name))""",
         )
         db.execSQL(
             """CREATE TABLE overview (
                 server_id INTEGER NOT NULL, grp TEXT NOT NULL, number INTEGER NOT NULL,
                 subject TEXT NOT NULL, author TEXT NOT NULL, date INTEGER NOT NULL,
                 msgid TEXT NOT NULL, refs TEXT NOT NULL, bytes INTEGER NOT NULL, lines INTEGER NOT NULL,
-                PRIMARY KEY (server_id, grp, number))"""
+                PRIMARY KEY (server_id, grp, number))""",
         )
         db.execSQL("CREATE INDEX overview_msgid ON overview (server_id, msgid)")
         db.execSQL(
             """CREATE TABLE article (
-                server_id INTEGER NOT NULL, msgid TEXT NOT NULL, headers TEXT NOT NULL, body TEXT NOT NULL,
-                PRIMARY KEY (server_id, msgid))"""
+                server_id INTEGER NOT NULL, msgid TEXT NOT NULL, raw BLOB NOT NULL, used INTEGER NOT NULL,
+                PRIMARY KEY (server_id, msgid))""",
         )
-        db.execSQL(
-            """CREATE TABLE readmark (
-                server_id INTEGER NOT NULL, msgid TEXT NOT NULL, PRIMARY KEY (server_id, msgid))"""
-        )
+        db.execSQL("CREATE TABLE newsrc (server_id INTEGER PRIMARY KEY, content TEXT NOT NULL)")
     }
 
+    /** Lo bajado se vuelve a bajar; los servidores y las suscripciones quedan. */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE server ADD COLUMN accepted_cert TEXT")
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE server ADD COLUMN organization TEXT NOT NULL DEFAULT ''")
+            val subs = db.rawQuery("SELECT server_id, name FROM grp WHERE subscribed = 1 ORDER BY name", null)
+                .use { c -> c.map { c.getLong(0) to c.getString(1) } }.groupBy({ it.first }, { it.second })
+            for (t in listOf("grp", "overview", "article", "readmark")) db.execSQL("DROP TABLE $t")
+            createCache(db)
+            for ((id, names) in subs) {
+                db.insert("newsrc", null, ContentValues().apply {
+                    put("server_id", id)
+                    put("content", names.joinToString("") { "$it: \n" })
+                })
+            }
+        }
     }
 
     // ------------------------------------------------------------------ servers
 
     fun servers(): List<Server> {
         val legacy = ArrayList<Server>()
-        val list = readableDatabase.rawQuery("SELECT * FROM server ORDER BY name COLLATE NOCASE", null).use { c ->
+        val list = readableDatabase.rawQuery("SELECT * FROM server ORDER BY id", null).use { c ->
             c.map {
                 val stored = c.str("password")
                 val s = Server(
@@ -98,7 +121,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
                     security = runCatching { Security.valueOf(c.str("security")) }.getOrNull(),
                     username = c.str("username"), password = SecretBox.decrypt(stored),
                     fromName = c.str("from_name"), fromEmail = c.str("from_email"), signature = c.str("signature"),
-                    acceptedCert = c.str("accepted_cert").ifEmpty { null },
+                    acceptedCert = c.str("accepted_cert").ifEmpty { null }, organization = c.str("organization"),
                 )
                 if (stored.isNotEmpty() && !SecretBox.isEncrypted(stored)) legacy += s
                 s
@@ -116,7 +139,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
             put("name", s.name); put("host", s.host); put("port", s.port); put("security", s.security?.name ?: UNENCRYPTED)
             put("username", s.username); put("password", SecretBox.encrypt(s.password))
             put("from_name", s.fromName); put("from_email", s.fromEmail); put("signature", s.signature)
-            put("accepted_cert", s.acceptedCert)
+            put("accepted_cert", s.acceptedCert); put("organization", s.organization)
         }
         return if (s.id == 0L) {
             writableDatabase.insertOrThrow("server", null, v)
@@ -130,7 +153,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         val db = writableDatabase
         val arg = arrayOf(id.toString())
         db.transaction {
-            for (t in listOf("grp", "overview", "article", "readmark")) delete(t, "server_id = ?", arg)
+            for (t in listOf("grp", "overview", "article", "newsrc")) delete(t, "server_id = ?", arg)
             delete("server", "id = ?", arg)
         }
     }
@@ -141,45 +164,35 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         readableDatabase.rawQuery("SELECT 1 FROM grp WHERE server_id = ? LIMIT 1", arrayOf(serverId.toString()))
             .use { it.moveToFirst() }
 
-    fun groups(serverId: Long, subscribedOnly: Boolean): List<GroupRow> {
-        val sql = """
-            SELECT g.name, g.description, g.subscribed, g.posting,
-              (SELECT COUNT(*) FROM overview o WHERE o.server_id = g.server_id AND o.grp = g.name
-                 AND NOT EXISTS (SELECT 1 FROM readmark r WHERE r.server_id = o.server_id AND r.msgid = o.msgid)) AS unread
-            FROM grp g WHERE g.server_id = ? ${if (subscribedOnly) "AND g.subscribed = 1" else ""}
-            ORDER BY g.name"""
-        return readableDatabase.rawQuery(sql, arrayOf(serverId.toString())).use { c ->
-            c.map {
-                GroupRow(
-                    serverId = serverId, name = c.str("name"), description = c.str("description"),
-                    subscribed = c.int("subscribed") == 1, postingAllowed = c.int("posting") == 1,
-                    unread = c.int("unread"),
-                )
-            }
-        }
-    }
+    /** La lista del servidor, sin suscripciones ni no leídos. */
+    fun groups(serverId: Long): List<GroupRow> =
+        readableDatabase.rawQuery("SELECT name, description, status FROM grp WHERE server_id = ? ORDER BY name", arrayOf(serverId.toString()))
+            .use { c -> c.map { GroupRow(serverId, c.getString(0), c.getString(1), status = c.getString(2)) } }
 
-    /** Replace the server's group list, keeping subscriptions. */
+    fun group(serverId: Long, name: String): GroupRow? =
+        readableDatabase.rawQuery("SELECT description, status FROM grp WHERE server_id = ? AND name = ?", arrayOf(serverId.toString(), name))
+            .use { c -> if (c.moveToFirst()) GroupRow(serverId, name, c.getString(0), status = c.getString(1)) else null }
+
     fun replaceGroupList(serverId: Long, active: List<ActiveGroup>, descriptions: Map<String, String>) {
-        val subscribed = groups(serverId, subscribedOnly = true).map { it.name }.toSet()
         writableDatabase.transaction {
             delete("grp", "server_id = ?", arrayOf(serverId.toString()))
             for (g in active) {
                 insertWithOnConflict("grp", null, ContentValues().apply {
                     put("server_id", serverId); put("name", g.name)
-                    put("description", descriptions[g.name].orEmpty())
-                    put("subscribed", if (g.name in subscribed) 1 else 0)
-                    put("posting", if (g.postingAllowed) 1 else 0)
+                    put("description", descriptions[g.name].orEmpty()); put("status", g.status)
                 }, SQLiteDatabase.CONFLICT_REPLACE)
             }
         }
     }
 
-    fun setSubscribed(serverId: Long, group: String, subscribed: Boolean) {
-        writableDatabase.update(
-            "grp", ContentValues().apply { put("subscribed", if (subscribed) 1 else 0) },
-            "server_id = ? AND name = ?", arrayOf(serverId.toString(), group),
-        )
+    fun newsrc(serverId: Long): String =
+        readableDatabase.rawQuery("SELECT content FROM newsrc WHERE server_id = ?", arrayOf(serverId.toString()))
+            .use { c -> if (c.moveToFirst()) c.getString(0) else "" }
+
+    fun saveNewsrc(serverId: Long, content: String) {
+        writableDatabase.insertWithOnConflict("newsrc", null, ContentValues().apply {
+            put("server_id", serverId); put("content", content)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     // ----------------------------------------------------------------- overview
@@ -227,45 +240,55 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
             }
         }
 
-    // ------------------------------------------------------------ articles/read
+    fun numbers(serverId: Long, group: String): List<Long> =
+        readableDatabase.rawQuery("SELECT number FROM overview WHERE server_id = ? AND grp = ?", arrayOf(serverId.toString(), group))
+            .use { c -> c.map { c.getLong(0) } }
 
-    fun article(serverId: Long, msgid: String): Article? =
-        readableDatabase.rawQuery(
-            "SELECT headers, body FROM article WHERE server_id = ? AND msgid = ?",
-            arrayOf(serverId.toString(), msgid),
-        ).use { c ->
-            if (!c.moveToFirst()) null else Article(decodeHeaders(c.getString(0)), c.getString(1))
+    /** En qué grupo está un mensaje. */
+    fun groupOf(serverId: Long, msgid: String): String? =
+        readableDatabase.rawQuery("SELECT grp FROM overview WHERE server_id = ? AND msgid = ? LIMIT 1", arrayOf(serverId.toString(), msgid))
+            .use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
+    /** Al desuscribirse o borrar un canal. */
+    fun forgetGroup(serverId: Long, group: String) {
+        val arg = arrayOf(serverId.toString(), group)
+        writableDatabase.transaction {
+            execSQL(
+                """DELETE FROM article WHERE server_id = ?1 AND msgid IN (SELECT msgid FROM overview WHERE server_id = ?1 AND grp = ?2)
+                   AND msgid NOT IN (SELECT msgid FROM overview WHERE server_id = ?1 AND grp <> ?2)""",
+                arrayOf<Any>(serverId, group),
+            )
+            delete("overview", "server_id = ? AND grp = ?", arg)
         }
+    }
 
-    fun saveArticle(serverId: Long, msgid: String, a: Article) {
+    // ----------------------------------------------------------------- articles
+
+    /** El artículo como llegó. */
+    fun article(serverId: Long, msgid: String): ByteArray? =
+        readableDatabase.rawQuery("SELECT raw FROM article WHERE server_id = ? AND msgid = ?", arrayOf(serverId.toString(), msgid))
+            .use { c -> if (c.moveToFirst()) c.getBlob(0) else null }
+
+    fun hasArticle(serverId: Long, msgid: String): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM article WHERE server_id = ? AND msgid = ?", arrayOf(serverId.toString(), msgid))
+            .use { it.moveToFirst() }
+
+    fun saveArticle(serverId: Long, msgid: String, raw: ByteArray, now: Long) {
         writableDatabase.insertWithOnConflict("article", null, ContentValues().apply {
-            put("server_id", serverId); put("msgid", msgid)
-            put("headers", encodeHeaders(a.headers)); put("body", a.body)
+            put("server_id", serverId); put("msgid", msgid); put("raw", raw); put("used", now)
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    /** Message-IDs of downloaded articles whose text contains [query] (case-insensitive for ASCII). */
-    fun searchBodies(serverId: Long, query: String): Set<String> {
-        val pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        return readableDatabase.rawQuery(
-            "SELECT msgid FROM article WHERE server_id = ? AND body LIKE ? ESCAPE '\\'",
-            arrayOf(serverId.toString(), pattern),
-        ).use { c -> c.map { c.getString(0) }.toSet() }
+    /** Se abrió: no se borra por viejo. */
+    fun touchArticle(serverId: Long, msgid: String, now: Long) {
+        writableDatabase.update(
+            "article", ContentValues().apply { put("used", now) }, "server_id = ? AND msgid = ?", arrayOf(serverId.toString(), msgid),
+        )
     }
 
-    fun readIds(serverId: Long): Set<String> =
-        readableDatabase.rawQuery("SELECT msgid FROM readmark WHERE server_id = ?", arrayOf(serverId.toString()))
-            .use { c -> c.map { c.getString(0) }.toSet() }
-
-    fun markRead(serverId: Long, ids: Collection<String>) {
-        if (ids.isEmpty()) return
-        writableDatabase.transaction {
-            for (id in ids) {
-                insertWithOnConflict("readmark", null, ContentValues().apply {
-                    put("server_id", serverId); put("msgid", id)
-                }, SQLiteDatabase.CONFLICT_IGNORE)
-            }
-        }
+    /** Los artículos de los grupos que no se abrieron desde [before]. Los de los canales quedan: no se pueden volver a bajar. */
+    fun expireArticles(before: Long) {
+        writableDatabase.delete("article", "used < ? AND server_id <> ?", arrayOf(before.toString(), GroupRow.FEEDS.toString()))
     }
 
     /** El cifrado que terminó andando, si no era el que se había elegido. */
@@ -278,15 +301,6 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
     private companion object {
         const val UNENCRYPTED = "NONE"
     }
-
-    private fun encodeHeaders(h: Headers): String =
-        h.list.joinToString("\n") { (k, v) -> k + ": " + v.replace("\n", " ").replace("\r", "") }
-
-    private fun decodeHeaders(s: String): Headers =
-        Headers(s.split('\n').mapNotNull { l ->
-            val i = l.indexOf(':')
-            if (i <= 0) null else l.substring(0, i) to l.substring(i + 1).trim()
-        })
 }
 
 private inline fun <T> Cursor.map(f: () -> T): List<T> {

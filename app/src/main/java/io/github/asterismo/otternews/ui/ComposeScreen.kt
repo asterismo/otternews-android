@@ -53,7 +53,7 @@ fun ComposeScreen(vm: MainViewModel, server: Server, group: GroupRow, replyTo: S
     LaunchedEffect(replyTo) {
         if (replyTo == null) return@LaunchedEffect
         vm.launch(onDone = { loading = false }) {
-            val parent = vm.repo.article(server, replyTo)
+            val parent = vm.repo.article(server, server.id, replyTo)
             subject = Replies.subject(parent.subject)
             newsgroups = Replies.newsgroups(parent, group.name).joinToString(",")
             references = Replies.references(parent)
@@ -77,6 +77,7 @@ fun ComposeScreen(vm: MainViewModel, server: Server, group: GroupRow, replyTo: S
                         name = server.fromName.ifBlank { server.username },
                         email = server.fromEmail,
                         signature = server.signature,
+                        organization = server.organization,
                     ),
                     newsgroups = groups,
                     subject = subject,
@@ -86,9 +87,9 @@ fun ComposeScreen(vm: MainViewModel, server: Server, group: GroupRow, replyTo: S
                 sending = true
                 vm.launch(onDone = { sending = false }) {
                     vm.repo.post(server, raw)
-                    groups.forEach { vm.invalidate(server, it) }
                     vm.message = vm.text(R.string.posted)
                     vm.pop()
+                    vm.repo.syncGroup(server, group.name)
                 }
             }
         }

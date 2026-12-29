@@ -119,87 +119,144 @@ data class Article(val headers: Headers, val body: String) {
 }
 
 object ArticleParser {
+    private const val MAX_DEPTH = 8
+    private const val LF = '\n'.code.toByte()
 
-    /** Parse the lines of an ARTICLE reply (dot-unstuffed, without CRLF). */
-    fun parse(lines: List<ByteArray>): Article {
-        val split = lines.indexOfFirst { it.isEmpty() }
-        val headerLines = if (split < 0) lines else lines.subList(0, split)
-        val bodyLines = if (split < 0) emptyList() else lines.subList(split + 1, lines.size)
-        val headers = parseHeaders(headerLines)
-        return Article(headers, decodeEntity(headers, joinLines(bodyLines)))
+    /** Un artículo entero, como llegó (sin los puntos duplicados), con «\n» o «\r\n». */
+    fun parse(raw: ByteArray): Article {
+        val (headers, start) = splitHeaders(raw, 0, raw.size)
+        val d = Decoded()
+        entity(headers, raw, start, raw.size, d, 0)
+        val text = d.text?.trimEnd('\n', ' ').orEmpty()
+        return Article(headers, listOf(text, d.notes.joinToString("\n")).filter { it.isNotEmpty() }.joinToString("\n\n"))
     }
 
-    fun parseHeaders(lines: List<ByteArray>): Headers {
-        val out = ArrayList<Pair<String, String>>()
-        for (raw in lines) {
-            val line = Text.decodeBytes(raw)
-            if ((line.startsWith(" ") || line.startsWith("\t")) && out.isNotEmpty()) {
-                val (k, v) = out.removeAt(out.size - 1)
-                out += k to (v + line) // unfolding keeps the leading whitespace
-                continue
-            }
-            val i = line.indexOf(':')
-            if (i <= 0) continue
-            out += line.substring(0, i).trim() to line.substring(i + 1).trim()
-        }
-        return Headers(out)
-    }
+    fun parse(lines: List<ByteArray>): Article = parse(join(lines))
 
-    private fun joinLines(lines: List<ByteArray>): ByteArray {
+    fun join(lines: List<ByteArray>): ByteArray {
         val out = ByteArrayOutputStream(lines.sumOf { it.size + 1 })
-        lines.forEachIndexed { i, l ->
-            if (i > 0) out.write('\n'.code)
+        for (l in lines) {
             out.write(l)
+            out.write('\n'.code)
         }
         return out.toByteArray()
     }
 
-    /** Decode a MIME entity (transfer encoding + charset + format=flowed) to text. */
-    fun decodeEntity(headers: Headers, body: ByteArray): String {
-        val ct = ContentType.parse(headers["Content-Type"])
-        if (ct.isMultipart) return decodeMultipart(ct, body)
-        if (!ct.isText) return "[${ct.type} omitted]"
+    /** Solo los encabezados. */
+    fun headers(raw: ByteArray): Headers = splitHeaders(raw, 0, raw.size).first
 
-        val cte = headers["Content-Transfer-Encoding"]?.trim()?.lowercase().orEmpty()
-        val bytes = when (cte) {
+    /** Los encabezados y dónde empieza el cuerpo. */
+    private fun splitHeaders(b: ByteArray, from: Int, to: Int): Pair<Headers, Int> {
+        val out = ArrayList<Pair<String, String>>()
+        var pos = from
+        while (pos < to) {
+            val nl = lineEnd(b, pos, to)
+            val line = Text.decodeBytes(b.copyOfRange(pos, contentEnd(b, pos, nl)))
+            pos = minOf(nl + 1, to)
+            if (line.isEmpty()) break
+            if ((line[0] == ' ' || line[0] == '\t') && out.isNotEmpty()) {
+                val (k, v) = out.removeAt(out.size - 1)
+                out += k to (v + line) // al desplegar queda el espacio del comienzo
+                continue
+            }
+            val i = line.indexOf(':')
+            if (i > 0) out += line.substring(0, i).trim() to line.substring(i + 1).trim()
+        }
+        return Headers(out) to pos
+    }
+
+    private fun lineEnd(b: ByteArray, from: Int, to: Int): Int {
+        var i = from
+        while (i < to && b[i] != LF) i++
+        return i
+    }
+
+    private fun contentEnd(b: ByteArray, from: Int, nl: Int) = if (nl > from && b[nl - 1] == '\r'.code.toByte()) nl - 1 else nl
+
+    /** El primer texto que se encuentra, y lo que no se muestra. */
+    private class Decoded {
+        var text: String? = null
+        val notes = ArrayList<String>()
+    }
+
+    private fun entity(h: Headers, b: ByteArray, from: Int, to: Int, d: Decoded, depth: Int) {
+        val ct = ContentType.parse(h["Content-Type"])
+        val disposition = h["Content-Disposition"].orEmpty()
+        if (ct.isMultipart && depth < MAX_DEPTH) return multipart(ct, b, from, to, d, depth)
+        if (ct.type == "message/rfc822" && depth < MAX_DEPTH) {
+            val (inner, start) = splitHeaders(b, from, to)
+            return entity(inner, b, start, to, d, depth + 1)
+        }
+        val attached = depth > 0 && disposition.startsWith("attachment", ignoreCase = true)
+        if (!ct.isText || d.text != null || attached) {
+            d.notes += note(ct, disposition, to - from)
+            return
+        }
+        val body = b.copyOfRange(from, to)
+        val bytes = when (h["Content-Transfer-Encoding"]?.trim()?.lowercase()) {
             "quoted-printable" -> decodeQuotedPrintable(body)
             "base64" -> runCatching { Base64.getMimeDecoder().decode(body) }.getOrDefault(body)
             else -> body
         }
-        val text = Text.decodeBytes(bytes, Text.charsetOrNull(ct.charset)).replace("\r\n", "\n")
-        return if (ct.params["format"].equals("flowed", ignoreCase = true)) {
-            Flowed.unflow(text, delsp = ct.params["delsp"].equals("yes", ignoreCase = true))
-        } else {
-            text
+        val text = Text.decodeBytes(bytes, Text.charsetOrNull(ct.charset)).replace("\r\n", "\n").replace("\u0000", "")
+        d.text = when {
+            // Las entradas de los canales traen Content-Base: los enlaces van numerados al final.
+            ct.type == "text/html" -> Html.toText(text, h["Content-Base"]?.trim()?.ifEmpty { null })
+            ct.params["format"].equals("flowed", ignoreCase = true) ->
+                Flowed.unflow(text, delsp = ct.params["delsp"].equals("yes", ignoreCase = true))
+            else -> text
         }
     }
 
-    private fun decodeMultipart(ct: ContentType, body: ByteArray): String {
-        val boundary = ct.params["boundary"] ?: return Text.decodeBytes(body)
-        val text = String(body, Charsets.ISO_8859_1) // byte-preserving
-        val parts = ArrayList<List<String>>()
-        var current: MutableList<String>? = null
-        for (line in text.split('\n')) {
-            val l = line.trimEnd('\r')
-            when {
-                l == "--$boundary--" -> { current?.let { parts += it }; current = null; break }
-                l == "--$boundary" -> { current?.let { parts += it }; current = ArrayList() }
-                else -> current?.add(line)
+    private fun multipart(ct: ContentType, b: ByteArray, from: Int, to: Int, d: Decoded, depth: Int) {
+        val boundary = ct.params["boundary"]
+        if (boundary.isNullOrEmpty()) {
+            if (d.text == null) d.text = Text.decodeBytes(b.copyOfRange(from, to))
+            return
+        }
+        val open = "--$boundary".toByteArray(Charsets.UTF_8)
+        val parts = ArrayList<IntRange>()
+        var start = -1
+        var pos = from
+        while (pos < to) {
+            val nl = lineEnd(b, pos, to)
+            val end = contentEnd(b, pos, nl)
+            if (end - pos >= open.size && open.indices.all { b[pos + it] == open[it] }) {
+                // Después del separador solo puede haber «--» o espacios: si no, es otro que empieza igual.
+                val rest = String(b, pos + open.size, end - pos - open.size, Charsets.ISO_8859_1).trimEnd()
+                if (rest.isEmpty() || rest == "--") {
+                    // La parte termina antes del salto que precede al separador.
+                    if (start >= 0) parts += start until maxOf(start, contentEnd(b, start, pos - 1))
+                    start = if (rest.isEmpty()) minOf(nl + 1, to) else -1
+                    if (rest == "--") break
+                }
             }
+            pos = nl + 1
         }
-        current?.let { parts += it }
+        if (start >= 0) parts += start until to
 
-        val decoded = parts.map { partLines ->
-            val bytesLines = partLines.map { it.toByteArray(Charsets.ISO_8859_1) }
-            val split = bytesLines.indexOfFirst { it.isEmpty() }
-            val h = parseHeaders(if (split < 0) bytesLines else bytesLines.subList(0, split))
-            val b = if (split < 0) emptyList() else bytesLines.subList(split + 1, bytesLines.size)
-            ContentType.parse(h["Content-Type"]) to (h to joinLines(b))
+        val heads = parts.map { splitHeaders(b, it.first, it.last + 1) }
+        fun show(i: Int) = entity(heads[i].first, b, heads[i].second, parts[i].last + 1, d, depth + 1)
+        if (ct.type == "multipart/alternative") {
+            // El texto simple; si no hay, la primera que se pueda leer.
+            val plain = heads.indexOfFirst { ContentType.parse(it.first["Content-Type"]).type == "text/plain" }
+            if (plain >= 0) return show(plain)
+            for (i in parts.indices) {
+                show(i)
+                if (d.text != null) return
+            }
+        } else {
+            for (i in parts.indices) show(i)
         }
-        val chosen = decoded.firstOrNull { it.first.type == "text/plain" }
-            ?: decoded.firstOrNull { it.first.isText || it.first.isMultipart }
-            ?: return "[non-text content omitted]"
-        return decodeEntity(chosen.second.first, chosen.second.second)
+    }
+
+    private fun note(ct: ContentType, disposition: String, size: Int): String {
+        val w = Words.current
+        val name = ct.params["name"] ?: ContentType.parse(disposition.ifEmpty { "x" }).params["filename"]
+        // Aproximado: casi siempre va en base64.
+        val kb = size * 3L / 4 / 1000
+        val shown = if (kb < 1) "${size * 3L / 4} B" else if (kb < 1000) "$kb kB" else "${kb / 1000} MB"
+        return w.attachment.format(name?.let { MimeWords.decode(it) } ?: w.unnamed, ct.type, shown)
     }
 
     fun decodeQuotedPrintable(b: ByteArray): ByteArray {
@@ -254,6 +311,13 @@ object Flowed {
     }
 }
 
+/** Cuántos «>» tiene el comienzo del renglón, con o sin espacios en el medio. */
+fun quoteLevel(line: String): Int {
+    var n = 0
+    for (c in line) if (c == '>') n++ else if (c != ' ') break
+    return if (line.startsWith(">")) n else 0
+}
+
 /** Splits a body into plain text, quoted blocks and the signature, for display. */
 object BodySegments {
     enum class Kind { TEXT, QUOTE, SIGNATURE }
@@ -263,7 +327,7 @@ object BodySegments {
 
     fun split(body: String): List<Segment> {
         val lines = body.split('\n')
-        val sigAt = lines.indexOfLast { it == "-- " || it == "--" }
+        val sigAt = lines.indexOfLast { it == "-- " }
         val main = if (sigAt >= 0) lines.subList(0, sigAt) else lines
         val out = ArrayList<Segment>()
         var kind: Kind? = null
@@ -319,7 +383,8 @@ object Replies {
                 else -> "> $l"
             }
         }
-        return "${parent.author} wrote:\n$quoted\n\n"
+        val w = Words.current
+        return w.wrote.format(parent.author.ifEmpty { w.someone }) + "\n$quoted\n\n"
     }
 }
 
@@ -349,7 +414,7 @@ object PostBuilder {
 
         header("From", Addresses.format(id.name, id.email))
         header("Newsgroups", newsgroups.joinToString(","))
-        header("Subject", MimeWords.encode(subject.trim().ifEmpty { "(no subject)" }))
+        header("Subject", MimeWords.encode(subject.trim().ifEmpty { Words.current.noSubject }))
         header("Date", Dates.format(date))
         if (references.isNotEmpty()) header("References", trimReferences(references).joinToString("\n "))
         if (id.organization.isNotBlank()) header("Organization", MimeWords.encode(id.organization.trim()))

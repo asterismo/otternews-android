@@ -5,34 +5,83 @@
  */
 package io.github.asterismo.otternews.data
 
+import android.content.Context
+import io.github.asterismo.otternews.news.Addresses
 import io.github.asterismo.otternews.news.Article
+import io.github.asterismo.otternews.news.ArticleParser
+import io.github.asterismo.otternews.news.Fold
 import io.github.asterismo.otternews.news.NetLog
+import io.github.asterismo.otternews.news.Newsrc
 import io.github.asterismo.otternews.news.NntpClient
 import io.github.asterismo.otternews.news.NntpException
 import io.github.asterismo.otternews.news.Overview
 import io.github.asterismo.otternews.news.Security
 import io.github.asterismo.otternews.news.Threader
 import io.github.asterismo.otternews.news.Topic
-import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 data class ConnectionTest(val postingAllowed: Boolean, val authenticated: Boolean, val security: Security)
 
 /** El servidor vino configurado sin cifrar y todavía no se eligió cómo cifrarlo. */
 class UnencryptedServerException(name: String) : IOException("$name is not encrypted")
 
-/**
- * Talks to the servers and keeps the local cache up to date.
- * One connection per server, used by one coroutine at a time.
- */
-class NewsRepository(val store: Store) {
+/** En qué anda un servidor. */
+sealed interface SyncState {
+    data object Syncing : SyncState
+    class Failed(val error: Exception) : SyncState
+}
+
+/** Un servidor con sus grupos suscriptos, para el inicio. */
+data class HomeServer(val server: Server, val groups: List<GroupRow>)
+
+/** Un tema y los números de sus mensajes sin leer. */
+data class TopicRow(val topic: Topic, val unread: List<Long>)
+
+enum class SearchField { SUBJECT, AUTHOR, TEXT }
+
+data class SearchHit(val group: GroupRow, val topic: Topic, val count: Int)
+
+data class SearchProgress(val searched: Int, val total: Int, val hits: List<SearchHit>, val done: Boolean)
+
+/** Habla con los servidores y mantiene la copia local. Una conexión por servidor, en paralelo entre servidores. */
+class NewsRepository(context: Context) {
+    val store = Store(context)
+    val prefs = Prefs(File(context.filesDir, "otternews.conf"))
 
     /** Lo que se habló con los servidores, sin contraseñas ni mensajes. Vive solo en memoria. */
     val log = NetLog()
+
+    /** Lo que sigue aunque se cierre la pantalla. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** null mientras se cargan. */
+    val servers: StateFlow<List<Server>?> get() = _servers
+    private val _servers = MutableStateFlow<List<Server>?>(null)
+
+    /** Sube cada vez que cambian los grupos, los mensajes o las marcas. */
+    val changes: StateFlow<Int> get() = _changes
+    private val _changes = MutableStateFlow(0)
+
+    val states: StateFlow<Map<Long, SyncState>> get() = _states
+    private val _states = MutableStateFlow<Map<Long, SyncState>>(emptyMap())
 
     /** Un servidor lento no frena a los demás: cada uno tiene su turno. */
     private class Slot {
@@ -41,33 +90,74 @@ class NewsRepository(val store: Store) {
     }
 
     private val slots = ConcurrentHashMap<Long, Slot>()
+    private val newsrcs = ConcurrentHashMap<Long, Newsrc>()
+    private val jobs = ConcurrentHashMap<Long, Job>()
+    private val lastSync = ConcurrentHashMap<Pair<Long, String>, Long>()
 
-    private fun slot(id: Long): Slot = slots.getOrPut(id) { Slot() }
+    init {
+        scope.launch { reloadServers() }
+    }
 
-    /** How many articles to fetch the first time a group is opened. */
-    var initialArticles = 300
+    fun changed() = _changes.update { it + 1 }
 
-    // ------------------------------------------------------------------ groups
+    private suspend fun reloadServers() {
+        _servers.value = io { store.servers() }
+    }
+
+    // ------------------------------------------------------------------ grupos
+
+    private fun newsrc(serverId: Long): Newsrc = newsrcs.getOrPut(serverId) { Newsrc(store.newsrc(serverId)) }
+
+    /** Cambia las marcas o las suscripciones y las guarda. */
+    private suspend fun <T> editNewsrc(serverId: Long, block: (Newsrc) -> T): T = io {
+        val n = newsrc(serverId)
+        synchronized(n) {
+            val r = block(n)
+            store.saveNewsrc(serverId, n.toString())
+            r
+        }
+    }.also { changed() }
+
+    suspend fun home(): List<HomeServer> = io {
+        (_servers.value ?: store.servers()).map { s ->
+            val known = store.groups(s.id).associateBy { it.name }
+            HomeServer(s, newsrc(s.id).subscribed.map { g -> withUnread(known[g] ?: GroupRow(s.id, g)) })
+        }
+    }
+
+    private fun withUnread(g: GroupRow): GroupRow {
+        val n = newsrc(g.serverId)
+        return g.copy(subscribed = n.isSubscribed(g.name), unread = n.unread(g.name, store.numbers(g.serverId, g.name)).size)
+    }
+
+    suspend fun group(serverId: Long, name: String): GroupRow = io { withUnread(store.group(serverId, name) ?: GroupRow(serverId, name)) }
+
+    /** Todos los del servidor, con la suscripción de cada uno. */
+    suspend fun groupList(serverId: Long): List<GroupRow> = io {
+        val n = newsrc(serverId)
+        store.groups(serverId).map { it.copy(subscribed = n.isSubscribed(it.name)) }
+    }
 
     suspend fun refreshGroupList(server: Server) {
         val (active, descriptions) = withClient(server) { c -> c.listActive() to c.listNewsgroups() }
         io { store.replaceGroupList(server.id, active, descriptions) }
+        changed()
     }
 
-    suspend fun groups(server: Server, subscribedOnly: Boolean): List<GroupRow> =
-        io { store.groups(server.id, subscribedOnly) }
+    suspend fun setSubscribed(serverId: Long, group: String, on: Boolean) = editNewsrc(serverId) { it.setSubscribed(group, on) }
 
-    suspend fun hasGroupList(server: Server): Boolean = io { store.hasGroupList(server.id) }
+    fun isStale(serverId: Long, group: String): Boolean =
+        System.currentTimeMillis() - (lastSync[serverId to group] ?: 0) > SYNC_INTERVAL_MS
 
-    suspend fun setSubscribed(server: Server, group: String, subscribed: Boolean) =
-        io { store.setSubscribed(server.id, group, subscribed) }
-
-    /** Fetch new overview lines for [group]. Returns how many new articles arrived. */
+    /** Baja los encabezados nuevos. Devuelve cuántos mensajes nuevos llegaron. */
     suspend fun syncGroup(server: Server, group: String): Int {
         val cached = io { store.maxNumber(server.id, group) }
-        val fetched = withClient(server) { c ->
+        val initial = prefs.now.initialArticles
+        var from = 0L
+        var got = 0
+        val low = withClient(server) { c ->
             val status = c.group(group)
-            val from = if (cached > 0) maxOf(cached + 1, status.low) else maxOf(status.low, status.high - initialArticles + 1)
+            from = if (cached > 0) maxOf(cached + 1, status.low) else maxOf(status.low, status.high - initial + 1)
             val all = ArrayList<Overview>()
             var lo = from
             while (lo <= status.high) {
@@ -75,64 +165,168 @@ class NewsRepository(val store: Store) {
                 all += c.overview(lo, hi)
                 lo = hi + 1
             }
-            status.low to all
+            // Hay servidores que devuelven el último cuando el rango está vacío.
+            val fresh = all.filter { it.number >= from }
+            store.insertOverviews(server.id, group, fresh)
+            store.expireBelow(server.id, group, status.low)
+            got = fresh.size
+            editNow(server.id) { n ->
+                // La primera vez solo se bajan los últimos: lo anterior cuenta como leído.
+                if (cached == 0L && !n.hasMarks(group)) n.mark(group, 1, from - 1)
+                n.mark(group, 1, status.low - 1)
+                val me = server.fromEmail
+                if (me.isNotBlank()) {
+                    for (o in fresh) if (Addresses.address(o.from).equals(me, ignoreCase = true)) n.mark(group, o.number)
+                }
+            }
+            status.low
         }
-        io {
-            store.insertOverviews(server.id, group, fetched.second)
-            store.expireBelow(server.id, group, fetched.first)
-        }
-        return fetched.second.size
+        lastSync[server.id to group] = System.currentTimeMillis()
+        if (got > 0 || low > cached) changed()
+        return got
     }
 
-    suspend fun syncSubscribed(server: Server): Int {
+    private fun editNow(serverId: Long, block: (Newsrc) -> Unit) {
+        val n = newsrc(serverId)
+        synchronized(n) {
+            block(n)
+            store.saveNewsrc(serverId, n.toString())
+        }
+    }
+
+    /** Busca mensajes nuevos en todos los grupos suscriptos, sin apilar pedidos. */
+    fun refresh(server: Server): Job = jobs.compute(server.id) { _, old ->
+        old?.takeIf { it.isActive } ?: scope.launch { sync(server) }
+    }!!
+
+    fun refreshAll() = _servers.value.orEmpty().filter { it.security != null }.forEach { refresh(it) }
+
+    suspend fun sync(server: Server): Int {
+        _states.update { it + (server.id to SyncState.Syncing) }
         var total = 0
-        for (g in groups(server, subscribedOnly = true)) total += syncGroup(server, g.name)
+        var failure: Exception? = null
+        try {
+            if (io { !store.hasGroupList(server.id) }) refreshGroupList(server)
+            for (g in io { newsrc(server.id).subscribed }) {
+                try {
+                    total += syncGroup(server, g)
+                } catch (e: NntpException) {
+                    // Un grupo que ya no existe no frena a los demás.
+                    if (e.code != 411) throw e
+                    failure = e
+                }
+            }
+        } catch (e: IOException) {
+            failure = e
+        } finally {
+            val f = failure
+            _states.update { if (f == null) it - server.id else it + (server.id to SyncState.Failed(f)) }
+        }
         return total
     }
 
-    // ------------------------------------------------------------------ topics
+    // ------------------------------------------------------------------- temas
 
-    suspend fun topics(server: Server, group: String): List<Topic> {
-        val ov = io { store.overviews(server.id, group) }
-        return withContext(Dispatchers.Default) { Threader.build(ov) }
+    suspend fun topics(serverId: Long, group: String): List<TopicRow> {
+        val ov = io { store.overviews(serverId, group) }
+        return withContext(Dispatchers.Default) {
+            val n = newsrc(serverId)
+            Threader.build(ov).map { t -> TopicRow(t, n.unread(group, t.tree.map { it.overview.number })) }
+        }
     }
 
-    suspend fun searchBodies(server: Server, query: String): Set<String> =
-        io { store.searchBodies(server.id, query) }
+    /** El tema donde está [messageId], aunque haya cambiado de raíz. */
+    suspend fun topic(serverId: Long, group: String, messageId: String): TopicRow? =
+        topics(serverId, group).firstOrNull { t -> t.topic.rootId == messageId || messageId in t.topic.messageIds }
 
-    suspend fun readIds(server: Server): Set<String> = io { store.readIds(server.id) }
+    suspend fun mark(serverId: Long, group: String, numbers: Collection<Long>, read: Boolean) {
+        if (numbers.isNotEmpty()) editNewsrc(serverId) { n -> numbers.forEach { n.mark(group, it, read = read) } }
+    }
 
-    suspend fun markRead(server: Server, ids: Collection<String>) = io { store.markRead(server.id, ids) }
+    suspend fun markAllRead(serverId: Long, group: String) {
+        editNewsrc(serverId) { it.mark(group, 1, store.maxNumber(serverId, group)) }
+    }
 
-    // ---------------------------------------------------------------- articles
+    // --------------------------------------------------------------- artículos
 
-    /** Article from the cache, or from the server (then cached). */
-    suspend fun article(server: Server, messageId: String): Article {
-        io { store.article(server.id, messageId) }?.let { return it }
-        val a = withClient(server) { c -> c.article(messageId) }
-        io { store.saveArticle(server.id, messageId, a) }
-        return a
+    /** De la copia local, o del servidor (y queda guardado). */
+    suspend fun article(server: Server?, serverId: Long, messageId: String): Article {
+        val now = System.currentTimeMillis()
+        val saved = io { store.article(serverId, messageId)?.also { store.touchArticle(serverId, messageId, now) } }
+        val raw = saved ?: withClient(server ?: throw NntpException(430, "Not downloaded")) { c -> c.raw(messageId) }
+            .also { io { store.saveArticle(serverId, messageId, it, now) } }
+        return withContext(Dispatchers.Default) { ArticleParser.parse(raw) }
     }
 
     suspend fun post(server: Server, raw: String) {
         withClient(server) { c -> c.post(raw) }
     }
 
-    // ----------------------------------------------------------------- servers
+    // -------------------------------------------------------------------- buscar
 
-    suspend fun servers(): List<Server> = io { store.servers() }
+    /** Los mensajes de un grupo que tienen [query] en el texto, entre los que están bajados. */
+    suspend fun textHits(serverId: Long, group: String, query: String): Set<String> = io {
+        val q = Fold.fold(query.trim())
+        store.overviews(serverId, group).filterTo(ArrayList()) {
+            currentCoroutineContext().ensureActive()
+            matchesText(serverId, it, q)
+        }.mapTo(HashSet()) { it.messageId }
+    }
+
+    private fun matchesText(serverId: Long, o: Overview, q: String): Boolean {
+        // Sin bajar: al menos el asunto.
+        if (q in Fold.fold(o.subject)) return true
+        val raw = store.article(serverId, o.messageId) ?: return false
+        return q in Fold.fold(ArticleParser.parse(raw).body)
+    }
+
+    /** En todos los grupos suscriptos, solo en lo que ya está bajado. */
+    fun search(query: String, field: SearchField, targets: List<GroupRow>): Flow<SearchProgress> = flow {
+        val q = Fold.fold(query.trim())
+        val hits = ArrayList<SearchHit>()
+        if (q.isNotEmpty()) {
+            for ((i, g) in targets.withIndex()) {
+                emit(SearchProgress(i, targets.size, hits.toList(), false))
+                for (t in Threader.build(store.overviews(g.serverId, g.name))) {
+                    currentCoroutineContext().ensureActive()
+                    val n = t.tree.count { p ->
+                        when (field) {
+                            SearchField.SUBJECT -> q in Fold.fold(p.overview.subject)
+                            SearchField.AUTHOR -> q in Fold.fold(p.overview.from)
+                            SearchField.TEXT -> matchesText(g.serverId, p.overview, q)
+                        }
+                    }
+                    if (n > 0) hits += SearchHit(g, t, n)
+                    if (hits.size >= MAX_HITS) break
+                }
+                if (hits.size >= MAX_HITS) break
+            }
+        }
+        emit(SearchProgress(targets.size, targets.size, hits.sortedByDescending { it.topic.lastDate }, true))
+    }.flowOn(Dispatchers.IO)
+
+    // -------------------------------------------------------------- servidores
 
     suspend fun saveServer(s: Server): Long {
-        disconnect(s.id) // settings may have changed
-        return io { store.saveServer(s) }
+        disconnect(s.id) // pudo cambiar la conexión
+        val id = io { store.saveServer(s) }
+        _states.update { it - id }
+        reloadServers()
+        changed()
+        return id
     }
 
     suspend fun deleteServer(s: Server) {
+        jobs.remove(s.id)?.cancel()
         disconnect(s.id)
         io { store.deleteServer(s.id) }
+        newsrcs.remove(s.id)
+        _states.update { it - s.id }
+        reloadServers()
+        changed()
     }
 
-    /** Connect, authenticate and disconnect: for the "test connection" button. */
+    /** Conecta, inicia sesión y corta. */
     suspend fun testConnection(s: Server): ConnectionTest = io {
         val c = open(s)
         try {
@@ -142,7 +336,7 @@ class NewsRepository(val store: Store) {
         }
     }
 
-    suspend fun disconnect(serverId: Long) {
+    private suspend fun disconnect(serverId: Long) {
         val slot = slots[serverId] ?: return
         slot.mutex.withLock {
             io {
@@ -152,18 +346,23 @@ class NewsRepository(val store: Store) {
         }
     }
 
-    suspend fun closeAll() = slots.keys.toList().forEach { disconnect(it) }
+    fun closeAll() = scope.launch { slots.keys.toList().forEach { disconnect(it) } }
 
-    // ---------------------------------------------------------------- internals
+    fun cleanUp() = scope.launch(Dispatchers.IO) {
+        val days = prefs.now.cacheDays
+        if (days > 0) store.expireArticles(System.currentTimeMillis() - days * 86_400_000L)
+    }
 
-    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+    // ----------------------------------------------------------------- conexión
+
+    private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
     private suspend fun <T> withClient(server: Server, block: (NntpClient) -> T): T {
-        val slot = slot(server.id)
+        val slot = slots.getOrPut(server.id) { Slot() }
         return slot.mutex.withLock { io { runWithRetry(slot, server, block) } }
     }
 
-    /** Run [block]; if the connection had gone stale, reconnect once and retry. */
+    /** Si la conexión guardada ya se había cortado, se conecta de nuevo una sola vez. */
     private fun <T> runWithRetry(slot: Slot, server: Server, block: (NntpClient) -> T): T {
         slot.client?.takeIf { it.isConnected }?.let { old ->
             try {
@@ -177,7 +376,10 @@ class NewsRepository(val store: Store) {
         slot.client = null
         val c = open(server)
         slot.client = c
-        if (server.id != 0L && c.security != server.security) store.setSecurity(server.id, c.security)
+        if (c.security != server.security) {
+            store.setSecurity(server.id, c.security)
+            scope.launch { reloadServers() }
+        }
         return try {
             block(c)
         } catch (e: IOException) {
@@ -205,5 +407,7 @@ class NewsRepository(val store: Store) {
 
     private companion object {
         const val CHUNK = 500L
+        const val MAX_HITS = 2000
+        const val SYNC_INTERVAL_MS = 5 * 60 * 1000L
     }
 }

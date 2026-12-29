@@ -158,10 +158,13 @@ class NntpClient(
     }
 
     /** Fetch one article by Message-ID ("<...>") or by number in the current group. */
-    fun article(id: String): Article {
+    fun article(id: String): Article = ArticleParser.parse(raw(id))
+
+    /** El artículo como llegó, con «\n». Lo que pase de [MAX_ARTICLE] se descarta: es un binario. */
+    fun raw(id: String): ByteArray {
         val r = exec("ARTICLE $id")
         expect(r, 220)
-        return ArticleParser.parse(readMultiline())
+        return ArticleParser.join(readMultiline(MAX_ARTICLE))
     }
 
     /** Post an article. [raw] is headers + blank line + body, with "\n" or "\r\n" line ends. */
@@ -312,7 +315,7 @@ class NntpClient(
     }
 
     /** Lines of a multi-line block, without the final "." and with dot-stuffing undone. */
-    private fun readMultiline(): List<ByteArray> {
+    private fun readMultiline(limit: Long = Long.MAX_VALUE): List<ByteArray> {
         val lines = ArrayList<ByteArray>()
         val dot = '.'.code.toByte()
         var size = 0L
@@ -320,6 +323,7 @@ class NntpClient(
             val l = readLineBytes() ?: throw IOException("Connection lost in the middle of a reply")
             if (l.size == 1 && l[0] == dot) break
             size += l.size + 2
+            if (size > limit) continue
             lines += if (l.isNotEmpty() && l[0] == dot) l.copyOfRange(1, l.size) else l
         }
         log.content(LogKind.RECV, who, NNTP, size)
@@ -341,6 +345,9 @@ class NntpClient(
 
     companion object {
         private const val NNTP = "NNTP"
+
+        /** Entra en una fila de la base de datos de Android. */
+        const val MAX_ARTICLE = 1_000_000L
 
         fun parseActive(line: String): ActiveGroup? {
             val p = line.trim().split(Regex("\\s+"))

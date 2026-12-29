@@ -14,7 +14,7 @@ import java.net.Socket
 import java.nio.file.Files
 import java.security.KeyStore
 import java.security.cert.X509Certificate
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -35,8 +35,8 @@ class FakeNntpServer(
 ) : AutoCloseable {
     private val server = ServerSocket(0)
     val port: Int get() = server.localPort
-    val posted: MutableList<String> = Collections.synchronizedList(ArrayList())
-    val commands: MutableList<String> = Collections.synchronizedList(ArrayList())
+    val posted: MutableList<String> = CopyOnWriteArrayList()
+    val commands: MutableList<String> = CopyOnWriteArrayList()
 
     init {
         thread(isDaemon = true) {

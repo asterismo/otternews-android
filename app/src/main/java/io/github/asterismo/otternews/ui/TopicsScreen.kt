@@ -6,6 +6,8 @@
 package io.github.asterismo.otternews.ui
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,142 +15,169 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.asterismo.otternews.R
 import io.github.asterismo.otternews.data.GroupRow
-import io.github.asterismo.otternews.data.Server
+import io.github.asterismo.otternews.data.TopicRow
+import io.github.asterismo.otternews.news.Fold
 import io.github.asterismo.otternews.news.Topic
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TopicsScreen(vm: MainViewModel, server: Server, group: GroupRow) {
-    var topics by remember { mutableStateOf<List<Topic>?>(null) }
-    var read by remember { mutableStateOf<Set<String>>(emptySet()) }
+fun TopicsScreen(vm: MainViewModel, serverId: Long, group: String) {
+    val changes by vm.repo.changes.collectAsState()
+    val settings by vm.repo.prefs.settings.collectAsState()
+    var topics by remember { mutableStateOf<List<TopicRow>?>(null) }
+    var row by remember { mutableStateOf(GroupRow(serverId, group, status = "n")) }
     var busy by remember { mutableStateOf(false) }
-    var searching by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var bodyHits by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var filtering by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var textHits by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val scroll = rememberLazyListState()
+    val server = vm.server(serverId)
     val q = query.trim()
 
-    // Search the text of downloaded articles too, a moment after the user stops typing.
-    LaunchedEffect(q) {
-        if (q.length < 2) {
-            bodyHits = emptySet()
-        } else {
-            delay(300)
-            bodyHits = runCatching { vm.repo.searchBodies(server, q) }.getOrDefault(emptySet())
-        }
+    LaunchedEffect(changes) {
+        row = vm.repo.group(serverId, group)
+        topics = vm.repo.topics(serverId, group)
     }
-
-    suspend fun reload() {
-        topics = vm.repo.topics(server, group.name)
-        read = vm.repo.readIds(server)
-    }
-
     fun sync() {
+        if (busy || server == null) return
         busy = true
-        vm.launch(onDone = { busy = false }) {
-            vm.repo.syncGroup(server, group.name)
-            vm.markSynced(server, group.name)
-            reload()
+        vm.launch(onDone = { busy = false }) { vm.repo.syncGroup(server, group) }
+    }
+    LaunchedEffect(Unit) { if (vm.repo.isStale(serverId, group)) sync() }
+
+    // En el texto de los mensajes, un momento después de dejar de escribir.
+    LaunchedEffect(q, changes) {
+        textHits = if (q.length < 2) emptySet() else {
+            delay(300)
+            vm.repo.textHits(serverId, group, q)
         }
     }
 
-    LaunchedEffect(group.name) {
-        vm.launch {
-            reload() // cache first, so the list appears at once
-            if (vm.needsSync(server, group.name)) sync()
+    val list = topics
+    val fold = Fold.fold(q)
+    // Los que se leyeron recién siguen a la vista hasta cambiar el filtro o volver a entrar.
+    val keep = remember(settings.unreadOnly) { HashSet<String>() }
+    val shown = remember(list, fold, textHits, settings.unreadOnly) {
+        list?.filter { t ->
+            if (t.unread.isNotEmpty()) keep += t.topic.rootId
+            (!settings.unreadOnly || t.topic.rootId in keep) && (fold.isEmpty() || matches(t.topic, fold, textHits))
         }
     }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar(group.name, server.name, onBack = { vm.pop() }, busy = busy) {
+        AppBar(group, server?.name, onBack = { vm.pop() }, busy = busy) {
             IconButton(onClick = {
-                searching = !searching
-                if (!searching) query = ""
+                filtering = !filtering
+                if (!filtering) query = ""
             }) {
                 Icon(
-                    if (searching) Icons.Filled.Close else Icons.Filled.Search,
-                    contentDescription = if (searching) stringResource(R.string.search_close) else stringResource(R.string.topic_search),
+                    if (filtering) Icons.Filled.Close else Icons.Filled.Search,
+                    contentDescription = stringResource(if (filtering) R.string.search_close else R.string.topic_search),
                 )
-            }
-            IconButton(onClick = {
-                val ids = topics.orEmpty().flatMap { it.messageIds }
-                vm.launch {
-                    vm.repo.markRead(server, ids)
-                    read = vm.repo.readIds(server)
-                }
-            }) {
-                Icon(Icons.Filled.Done, contentDescription = stringResource(R.string.mark_all_read))
             }
             IconButton(onClick = { sync() }, enabled = !busy) {
                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.refresh))
             }
-        }
-        if (searching) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(stringResource(R.string.topic_search_hint)) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp),
+            OverflowMenu(
+                listOf(
+                    R.string.mark_all_read to { vm.markAllRead(serverId, group) },
+                    (if (settings.unreadOnly) R.string.show_all else R.string.show_unread) to {
+                        vm.repo.prefs.set(settings.copy(unreadOnly = !settings.unreadOnly))
+                    },
+                    (if (row.subscribed) R.string.unsubscribe else R.string.subscribe) to {
+                        vm.launch { vm.repo.setSubscribed(serverId, group, !row.subscribed) }
+                    },
+                ),
             )
         }
+        if (filtering) SearchBox(query, { query = it }, R.string.topic_search_hint, Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            val list = topics?.let { all -> if (q.isEmpty()) all else all.filter { matches(it, q, bodyHits) } }
-            when {
-                list == null -> Loading()
-                list.isEmpty() && q.isNotEmpty() -> EmptyState(
-                    stringResource(R.string.topics_no_match, q)
-                )
-                list.isEmpty() && !busy -> EmptyState(stringResource(R.string.topics_empty))
-                else -> LazyColumn(
-                    contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 88.dp),
-                    verticalArrangement = ListSpacing,
-                ) {
-                    items(list, key = { it.rootId }) { t ->
-                        val unread = t.messageIds.count { it !in read }
-                        TopicCard(t, unread) { vm.push(Screen.TopicView(server, group, t)) }
+            PullToRefreshBox(isRefreshing = false, onRefresh = { sync() }, modifier = Modifier.fillMaxSize()) {
+                when {
+                    shown == null || (list!!.isEmpty() && busy) -> Loading()
+                    list.isEmpty() -> EmptyState(stringResource(R.string.topics_empty))
+                    shown.isEmpty() && fold.isNotEmpty() -> EmptyState(stringResource(R.string.topics_no_match, q))
+                    shown.isEmpty() -> EmptyState(stringResource(R.string.topics_all_read))
+                    else -> LazyColumn(
+                        Modifier.fillMaxSize(), state = scroll,
+                        contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 88.dp),
+                        verticalArrangement = ListSpacing,
+                    ) {
+                        items(shown, key = { it.topic.rootId }) { t ->
+                            TopicCard(
+                                t.topic, t.unread.size, detail = null,
+                                onClick = { vm.push(Screen.TopicView(serverId, group, t.topic.rootId, q)) },
+                                menu = listOf(
+                                    if (t.unread.isNotEmpty()) R.string.mark_read to { vm.launch { vm.repo.mark(serverId, group, t.unread, true) } }
+                                    else R.string.mark_unread to {
+                                        vm.launch { vm.repo.mark(serverId, group, t.topic.tree.map { it.overview.number }, false) }
+                                    },
+                                ),
+                            )
+                        }
                     }
                 }
             }
-            if (group.postingAllowed) {
+            if (row.postingAllowed && server != null) {
                 AddButton(Modifier.align(Alignment.BottomEnd), stringResource(R.string.new_topic)) {
-                    vm.push(Screen.Compose(server, group, replyTo = null))
+                    vm.push(Screen.Compose(server, row, replyTo = null))
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TopicCard(t: Topic, unread: Int, onClick: () -> Unit) {
-    ClickCard(onClick = onClick) {
+fun TopicCard(t: Topic, unread: Int, detail: String?, onClick: () -> Unit, menu: List<MenuEntry> = emptyList()) {
+    var open by remember { mutableStateOf(false) }
+    Card(
+        shape = CardShape,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth().clip(CardShape).combinedClickable(
+            onLongClickLabel = if (menu.isEmpty()) null else stringResource(R.string.more_options),
+            onLongClick = if (menu.isEmpty()) null else { { open = true } },
+            onClick = onClick,
+        ),
+    ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -167,27 +196,23 @@ private fun TopicCard(t: Topic, unread: Int, onClick: () -> Unit) {
                 pluralStringResource(R.plurals.replies, t.replyCount, t.replyCount)
             }
             Text(
-                "${t.starter.author} · $replies · ${relative(t.lastDate)}",
+                listOfNotNull(detail, t.starter.author, replies, relative(t.lastDate)).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
+        MenuItems(open, { open = false }, menu.map { (label, action) -> stringResource(label) to action })
     }
 }
 
-/** A topic matches if any of its posts has the words in its subject or author, or in its downloaded text. */
-private fun matches(t: Topic, query: String, bodyHits: Set<String>): Boolean {
-    val words = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    if (t.messageIds.any { it in bodyHits }) return true
-    val haystack = buildString {
-        append(t.subject.lowercase()).append('\n')
-        t.tree.forEach { append(it.overview.author.lowercase()).append('\n').append(it.overview.subject.lowercase()).append('\n') }
-    }
-    return words.all { it in haystack }
+/** El asunto o el autor de algún mensaje, o su texto si está bajado. */
+private fun matches(t: Topic, query: String, textHits: Set<String>): Boolean = t.tree.any {
+    val o = it.overview
+    o.messageId in textHits || query in Fold.fold(o.subject) || query in Fold.fold(o.from)
 }
 
 @Composable
 fun relative(time: Long): String =
     if (time <= 0) stringResource(R.string.date_unknown)
-    else DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+    else DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()

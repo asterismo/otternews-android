@@ -6,92 +6,139 @@
 package io.github.asterismo.otternews.ui
 
 import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.asterismo.otternews.OtterApp
 import io.github.asterismo.otternews.R
 import io.github.asterismo.otternews.data.ConnectionTest
 import io.github.asterismo.otternews.data.GroupRow
+import io.github.asterismo.otternews.data.HomeServer
 import io.github.asterismo.otternews.data.NewsRepository
+import io.github.asterismo.otternews.data.SearchField
+import io.github.asterismo.otternews.data.SearchProgress
 import io.github.asterismo.otternews.data.Server
-import io.github.asterismo.otternews.data.Store
 import io.github.asterismo.otternews.data.UnencryptedServerException
 import io.github.asterismo.otternews.news.NntpException
 import io.github.asterismo.otternews.news.NoEncryptionException
-import io.github.asterismo.otternews.news.Topic
 import io.github.asterismo.otternews.news.UntrustedCertificateException
+import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
-/** The app's screens; the back stack is a plain list. */
+/** Las pantallas. La pila es una lista común. */
 sealed interface Screen {
-    data object Servers : Screen
+    data object Home : Screen
     data object About : Screen
     data object Log : Screen
+    data object Preferences : Screen
+    data object Search : Screen
     class EditServer(val form: ServerForm) : Screen
-    data class Groups(val server: Server) : Screen
-    data class Topics(val server: Server, val group: GroupRow) : Screen
-    data class TopicView(val server: Server, val group: GroupRow, val topic: Topic) : Screen
-    data class Compose(val server: Server, val group: GroupRow, val replyTo: String?) : Screen
+    class Groups(val serverId: Long) : Screen
+    class Topics(val serverId: Long, val group: String) : Screen
+
+    /** [query] viene de una búsqueda: se resalta en el tema. */
+    class TopicView(val serverId: Long, val group: String, val messageId: String, val query: String = "") : Screen
+    class Compose(val server: Server, val group: GroupRow, val replyTo: String?) : Screen
 }
 
+/** Una pantalla en la pila. Con [id] guarda su estado mientras esté. */
+class Entry(val id: Int, val screen: Screen)
+
+/** Una pregunta en un diálogo. [action] corre solo si se acepta. */
+class Ask(val title: String, val text: String?, @StringRes val ok: Int, val action: () -> Unit)
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
+    val repo: NewsRepository = (app as OtterApp).repo
 
-    val repo = NewsRepository(Store(app))
+    private var nextId = 0
+    val stack = mutableStateListOf(Entry(nextId++, Screen.Home))
 
-    val stack = mutableStateListOf<Screen>(Screen.Servers)
-
-    /** One-line message for the snackbar. */
+    /** Un aviso de una línea, abajo. */
     var message by mutableStateOf<String?>(null)
+    var ask by mutableStateOf<Ask?>(null)
 
-    /** Last sync time per "serverId/group", so going back does not hit the network again. */
-    private val lastSync = HashMap<String, Long>()
+    /** Los grupos suscriptos de cada servidor; null mientras se cargan. */
+    var home by mutableStateOf<List<HomeServer>?>(null)
+        private set
+
+    /** Lo último que se buscó en todos los grupos, para volver a los resultados. */
+    val search = SearchState(this)
+
+    init {
+        viewModelScope.launch {
+            repo.servers.combine(repo.changes) { s, _ -> s }.collectLatest { if (it != null) home = repo.home() }
+        }
+        viewModelScope.launch {
+            repo.servers.first { it != null }
+            repo.refreshAll()
+        }
+    }
 
     fun push(s: Screen) {
-        stack.add(s)
+        stack.add(Entry(nextId++, s))
     }
 
     fun pop() {
         if (stack.size > 1) stack.removeAt(stack.size - 1)
     }
 
-    /** Replace the current screen (e.g. after saving a server, go back to the list). */
-    fun popTo(predicate: (Screen) -> Boolean) {
-        while (stack.size > 1 && !predicate(stack.last())) stack.removeAt(stack.size - 1)
-    }
+    fun server(id: Long): Server? = repo.servers.value.orEmpty().firstOrNull { it.id == id }
 
     fun editServer(s: Server?) = push(Screen.EditServer(ServerForm(this, s)))
 
-    fun needsSync(server: Server, group: String): Boolean {
-        val t = lastSync["${server.id}/$group"] ?: return true
-        return System.currentTimeMillis() - t > SYNC_INTERVAL_MS
+    /** El primer servidor, sin cuenta y con un toque. */
+    fun readTildeClub() {
+        val form = ServerForm(this, null).apply { use(KnownServer.all.first()) }
+        push(Screen.EditServer(form))
+        form.testAndSave()
     }
 
-    fun markSynced(server: Server, group: String) {
-        lastSync["${server.id}/$group"] = System.currentTimeMillis()
+    fun askDeleteServer(s: Server) {
+        ask = Ask(text(R.string.server_delete_title, s.name), text(R.string.server_delete_text), R.string.delete) {
+            launch {
+                repo.deleteServer(s)
+                while (stack.size > 1) pop()
+            }
+        }
     }
 
-    fun invalidate(server: Server, group: String) {
-        lastSync.remove("${server.id}/$group")
+    fun unsubscribe(g: GroupRow) = launch { repo.setSubscribed(g.serverId, g.name, false) }
+
+    fun markAllRead(serverId: Long, group: String) = launch { repo.markAllRead(serverId, group) }
+
+    /** Una dirección tocada en un mensaje. */
+    fun open(url: String) {
+        try {
+            getApplication<Application>().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
+            message = text(R.string.no_app_for_link)
+        }
     }
 
-    /** Run [block] in the ViewModel scope; errors become a snackbar message. */
+    /** Los errores terminan en el aviso de abajo. */
     fun launch(onDone: () -> Unit = {}, block: suspend () -> Unit): Job = viewModelScope.launch {
         try {
             block()
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: IOException) {
             message = friendly(e)
         } finally {
             onDone()
@@ -100,7 +147,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun text(@StringRes id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
 
-    /** What "Test connection" shows when it works. */
+    /** Lo que se dice cuando la prueba de conexión anda. */
     fun testSummary(t: ConnectionTest): String = listOfNotNull(
         text(R.string.test_ok),
         if (t.authenticated) text(R.string.test_logged_in) else null,
@@ -128,11 +175,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        // Close sockets politely (QUIT) without blocking the main thread.
-        Thread { runBlocking { repo.closeAll() } }.start()
+        repo.closeAll()
+    }
+}
+
+/** La búsqueda en todos los grupos. */
+class SearchState(private val vm: MainViewModel) {
+    var query by mutableStateOf("")
+    var field by mutableStateOf(SearchField.TEXT)
+        private set
+    var progress by mutableStateOf<SearchProgress?>(null)
+        private set
+    private var job: Job? = null
+
+    fun choose(f: SearchField) {
+        field = f
+        if (progress != null) start()
     }
 
-    companion object {
-        private const val SYNC_INTERVAL_MS = 5 * 60 * 1000L
+    fun start() {
+        job?.cancel()
+        if (query.isBlank()) {
+            progress = null
+            return
+        }
+        val targets = vm.home.orEmpty().flatMap { it.groups }
+        job = vm.viewModelScope.launch { vm.repo.search(query, field, targets).collect { progress = it } }
     }
 }

@@ -42,6 +42,7 @@ class ServerForm(private val vm: MainViewModel, val original: Server?) {
     var password by mutableStateOf(original?.password.orEmpty())
     var fromName by mutableStateOf(original?.fromName.orEmpty())
     var fromEmail by mutableStateOf(original?.fromEmail.orEmpty())
+    var organization by mutableStateOf(original?.organization.orEmpty())
     var signature by mutableStateOf(original?.signature.orEmpty())
 
     var note by mutableStateOf<Int?>(null)
@@ -115,9 +116,12 @@ class ServerForm(private val vm: MainViewModel, val original: Server?) {
     }
 
     private suspend fun store(t: ConnectionTest?) {
-        vm.repo.saveServer(server())
+        val id = vm.repo.saveServer(server())
         if (t != null) vm.message = vm.testSummary(t)
         vm.pop()
+        vm.repo.refresh(vm.server(id) ?: return)
+        // Recién agregado: lo que sigue es elegir los grupos.
+        if (original == null) vm.push(Screen.Groups(id))
     }
 
     private fun server() = Server(
@@ -126,6 +130,7 @@ class ServerForm(private val vm: MainViewModel, val original: Server?) {
         host = host.trim(), port = port.toInt(), security = security,
         username = username.trim(), password = password,
         fromName = fromName.trim(), fromEmail = fromEmail.trim(), signature = signature.trimEnd(),
+        organization = organization.trim(),
         acceptedCert = accepted?.takeIf { it.first == host.trim() }?.second,
     )
 }

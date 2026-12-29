@@ -201,16 +201,21 @@ fun OverflowMenu(entries: List<MenuEntry>) {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more_options))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            for ((label, action) in entries) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(label)) },
-                    onClick = {
-                        open = false
-                        action()
-                    },
-                )
-            }
+        MenuItems(open, { open = false }, entries.map { (label, action) -> stringResource(label) to action })
+    }
+}
+
+@Composable
+fun MenuItems(open: Boolean, onClose: () -> Unit, entries: List<Pair<String, () -> Unit>>) {
+    DropdownMenu(expanded = open, onDismissRequest = onClose) {
+        for ((label, action) in entries) {
+            DropdownMenuItem(
+                text = { Text(label) },
+                onClick = {
+                    onClose()
+                    action()
+                },
+            )
         }
     }
 }

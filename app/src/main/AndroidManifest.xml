@@ -6,6 +6,7 @@
 
     <!-- Sin copia automática ni pase a otro teléfono: hay contraseñas. Para eso va a estar el respaldo. -->
     <application
+        android:name=".OtterApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"

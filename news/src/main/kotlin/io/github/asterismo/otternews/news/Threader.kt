@@ -159,7 +159,7 @@ object Threader {
         val starter = posts.first().overview
         return Topic(
             rootId = root.id,
-            subject = Replies.stripRe(starter.subject).ifEmpty { "(no subject)" },
+            subject = Replies.stripRe(starter.subject).ifEmpty { Words.current.noSubject },
             starter = starter,
             tree = posts,
             lastDate = posts.maxOf { it.overview.date },

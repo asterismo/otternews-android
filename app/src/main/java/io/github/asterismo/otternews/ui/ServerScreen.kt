@@ -7,9 +7,7 @@ package io.github.asterismo.otternews.ui
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,15 +15,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -39,85 +34,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.asterismo.otternews.R
-import io.github.asterismo.otternews.data.Server
 import io.github.asterismo.otternews.news.CertProblem
 import io.github.asterismo.otternews.news.Security
 import io.github.asterismo.otternews.news.UntrustedCertificateException
 
 @Composable
-fun ServersScreen(vm: MainViewModel) {
-    var servers by remember { mutableStateOf<List<Server>?>(null) }
-    LaunchedEffect(Unit) { vm.launch { servers = vm.repo.servers() } }
-
-    Column(Modifier.fillMaxSize()) {
-        AppBar(stringResource(R.string.app_name), stringResource(R.string.servers)) {
-            OverflowMenu(
-                listOf(
-                    R.string.log to { vm.push(Screen.Log) },
-                    R.string.about to { vm.push(Screen.About) },
-                ),
-            )
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            val list = servers
-            when {
-                list == null -> Loading()
-                list.isEmpty() -> EmptyState(
-                    stringResource(R.string.home_empty)
-                )
-                else -> LazyColumn(
-                    contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 88.dp),
-                    verticalArrangement = ListSpacing,
-                ) {
-                    items(list, key = { it.id }) { s ->
-                        ClickCard(onClick = { if (s.security == null) vm.editServer(s) else vm.push(Screen.Groups(s)) }) {
-                            Row(Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(s.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        if (s.security == null) stringResource(R.string.server_unencrypted) else listOf(
-                                            "${s.host}:${s.port}", securityLabel(s.security), s.username,
-                                        ).filter { it.isNotBlank() }.joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (s.security == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                IconButton(onClick = { vm.editServer(s) }) {
-                                    Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.server_edit))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            AddButton(Modifier.align(Alignment.BottomEnd), stringResource(R.string.server_add)) { vm.editServer(null) }
-        }
-    }
-}
-
-private fun securityLabel(s: Security) = if (s == Security.TLS) "SSL/TLS" else "STARTTLS"
-
-@Composable
 fun EditServerScreen(vm: MainViewModel, form: ServerForm) {
-    var confirmDelete by remember { mutableStateOf(false) }
     val server = form.original
     val on = !form.busy
-    DisposableEffect(form) { onDispose { if (vm.stack.none { it is Screen.EditServer && it.form === form }) form.cancel() } }
+    DisposableEffect(form) { onDispose { if (vm.stack.none { (it.screen as? Screen.EditServer)?.form === form }) form.cancel() } }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         AppBar(
@@ -127,7 +62,7 @@ fun EditServerScreen(vm: MainViewModel, form: ServerForm) {
             busy = form.busy,
         ) {
             if (server != null) {
-                IconButton(onClick = { confirmDelete = true }) {
+                IconButton(onClick = { vm.askDeleteServer(server) }) {
                     Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.server_delete))
                 }
             }
@@ -178,6 +113,7 @@ fun EditServerScreen(vm: MainViewModel, form: ServerForm) {
             SectionTitle(stringResource(R.string.identity))
             Field(stringResource(R.string.full_name), form.fromName, on) { form.fromName = it }
             Field(stringResource(R.string.email_public), form.fromEmail, on, KeyboardType.Email) { form.fromEmail = it }
+            Field(stringResource(R.string.organization), form.organization, on) { form.organization = it }
             OutlinedTextField(
                 value = form.signature, onValueChange = { form.signature = it }, enabled = on,
                 label = { Text(stringResource(R.string.signature)) },
@@ -199,23 +135,6 @@ fun EditServerScreen(vm: MainViewModel, form: ServerForm) {
     }
 
     form.certificate?.let { CertificateDialog(it, onAccept = { form.acceptCertificate() }, onReject = { form.rejectCertificate() }) }
-    if (confirmDelete && server != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.server_delete_title, server.name)) },
-            text = { Text(stringResource(R.string.server_delete_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    vm.launch {
-                        vm.repo.deleteServer(server)
-                        vm.popTo { it == Screen.Servers }
-                    }
-                }) { Text(stringResource(R.string.delete)) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
-        )
-    }
 }
 
 @Composable

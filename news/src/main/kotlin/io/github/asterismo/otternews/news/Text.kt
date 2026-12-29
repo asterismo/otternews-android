@@ -197,6 +197,14 @@ object Addresses {
         return decoded.substringBefore('@').ifEmpty { decoded }
     }
 
+    /** "Ana <ana@x>" → "ana@x". */
+    fun address(from: String): String {
+        val decoded = MimeWords.decode(from).trim()
+        angle.matchEntire(decoded)?.let { return it.groupValues[2].trim() }
+        paren.matchEntire(decoded)?.let { return it.groupValues[1] }
+        return decoded
+    }
+
     /** Build a From value: quoted/encoded display name plus address. */
     fun format(name: String, email: String): String {
         val n = name.trim()
