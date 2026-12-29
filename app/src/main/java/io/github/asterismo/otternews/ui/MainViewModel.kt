@@ -56,6 +56,7 @@ import kotlinx.coroutines.launch
 sealed interface Screen {
     data object Home : Screen
     data object About : Screen
+    data object Support : Screen
     data object Log : Screen
     data object Preferences : Screen
     data object Search : Screen
@@ -161,6 +162,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch (_: ActivityNotFoundException) {
             message = text(R.string.no_app_for_link)
         }
+    }
+
+    val support = getApplication<OtterApp>().support
+
+    fun openSupport() {
+        support.done()
+        push(Screen.Support)
     }
 
     private fun openNews(u: NewsUrl) = launch {

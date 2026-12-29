@@ -248,6 +248,11 @@
     <string name="pref_check_blocked">Android lässt OtterNews keine Benachrichtigungen anzeigen.</string>
     <string name="pref_check_open">Einstellungen öffnen</string>
     <string name="pref_wifi">Ganze Gruppen nur über WLAN herunterladen</string>
+    <string name="support">Unterstützen</string>
+    <string name="support_text">OtterNews ist freie Software, ohne Werbung und Tracking. Wenn sie dir nützt, kannst du die Entwicklung unterstützen. Das ist freiwillig: Die App funktioniert auch ohne Beitrag genauso.</string>
+    <string name="support_paypal">Mit PayPal unterstützen</string>
+    <string name="support_ask">Ist OtterNews nützlich für dich? Es ist frei und ohne Werbung. Wenn du möchtest, kannst du die Entwicklung unterstützen.</string>
+    <string name="support_later">Nicht jetzt</string>
     <plurals name="replies">
         <item quantity="one">%d Antwort</item>
         <item quantity="other">%d Antworten</item>

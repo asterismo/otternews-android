@@ -15,6 +15,8 @@ class OtterApp : Application() {
     /** Uno solo para toda la app: las pantallas y la revisión de fondo comparten conexiones. */
     val repo: NewsRepository by lazy { NewsRepository(this) }
 
+    val support by lazy { Support(this) }
+
     override fun onCreate() {
         super.onCreate()
         loadWords()

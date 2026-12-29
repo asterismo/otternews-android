@@ -60,6 +60,7 @@ fun OtterNewsApp(vm: MainViewModel) {
                 Screen.Home -> HomeScreen(vm)
                 Screen.Log -> LogScreen(vm)
                 Screen.About -> AboutScreen(vm)
+                Screen.Support -> SupportScreen(vm)
                 Screen.Preferences -> PreferencesScreen(vm)
                 Screen.Drafts -> DraftsScreen(vm)
                 is Screen.AddFeed -> AddFeedScreen(vm, s.form)

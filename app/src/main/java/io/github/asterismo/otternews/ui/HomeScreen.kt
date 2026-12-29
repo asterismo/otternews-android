@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -76,6 +77,11 @@ fun HomeScreen(vm: MainViewModel) {
         if (!CheckWorker.allowed(context)) request()
     }
 
+    // Lo que se agrega arriba de lo que se está viendo queda fuera de la pantalla: hay que subir.
+    val scroll = rememberLazyListState()
+    val asking = vm.support.asking && vm.support.url.isNotEmpty()
+    LaunchedEffect(asking) { if (asking && scroll.firstVisibleItemIndex <= 1) scroll.scrollToItem(0) }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             AppBar(title = stringResource(R.string.app_name), busy = busy) {
@@ -88,11 +94,12 @@ fun HomeScreen(vm: MainViewModel) {
                     }
                 }
                 OverflowMenu(
-                    listOf(
+                    listOfNotNull<MenuEntry>(
                         R.string.drafts to { vm.push(Screen.Drafts) },
                         R.string.backup to { vm.push(Screen.Backup(BackupForm(vm))) },
                         R.string.preferences to { vm.push(Screen.Preferences) },
                         R.string.log to { vm.push(Screen.Log) },
+                        if (vm.support.url.isEmpty()) null else R.string.support to { vm.openSupport() },
                         R.string.about to { vm.push(Screen.About) },
                     ),
                 )
@@ -103,9 +110,10 @@ fun HomeScreen(vm: MainViewModel) {
                 else -> PullToRefreshBox(isRefreshing = false, onRefresh = { vm.repo.refreshAll() }, modifier = Modifier.fillMaxSize()) {
                     // Lugar abajo para que el botón no tape el último grupo.
                     LazyColumn(
-                        Modifier.fillMaxSize(),
+                        Modifier.fillMaxSize(), state = scroll,
                         contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 88.dp), verticalArrangement = ListSpacing,
                     ) {
+                        if (asking) item(key = "support") { SupportCard(vm) }
                         items(list, key = { it.server.id }) { ServerCard(vm, it, states[it.server.id]) }
                         if (vm.feeds.isNotEmpty()) item(key = "feeds") { FeedsCard(vm, vm.feeds) }
                     }

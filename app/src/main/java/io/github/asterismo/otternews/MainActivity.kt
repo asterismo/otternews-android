@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         vm.repo.visible(true)
         CheckWorker.clear(this)
+        (application as OtterApp).support.opened()
     }
 
     override fun onStop() {
