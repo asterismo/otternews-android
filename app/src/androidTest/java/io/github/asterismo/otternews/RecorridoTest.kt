@@ -121,6 +121,7 @@ class RecorridoTest {
         icon(R.string.back)
 
         // Un canal, a partir de la página que lo anuncia y con el aviso de que no va cifrado.
+        rule.waitUntilDoesNotExist(hasText(s(R.string.posted)), 30_000) // tapa el botón
         icon(R.string.add)
         tap(s(R.string.feed_add))
         rule.onNode(hasSetTextAction()).performTextInput("http://$host:11180/")
