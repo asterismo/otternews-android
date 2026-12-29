@@ -2,37 +2,140 @@ name: Build
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  news:
+    name: Protocolo
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
-
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Unit tests (NNTP client, parsing, threading)
-        run: ./gradlew --no-daemon testDebugUnitTest
+      # El servidor de juguete de OtterNews de escritorio, en una versión fija.
+      - name: Levantar un servidor de noticias
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libglib2.0-dev
+          .github/scripts/nntpd.sh /tmp/nntpd
 
-      - name: Build debug APK
-        run: ./gradlew --no-daemon assembleDebug
+      - name: Pruebas
+        shell: bash
+        env:
+          NNTPD_PORT: 11119
+        run: ./gradlew --no-daemon --console=plain :news:test 2>&1 | tee news.log
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: TildeNews-debug
-          path: app/build/outputs/apk/debug/*.apk
-
-      - name: Upload test report
+      - name: Anotar los errores
         if: failure()
-        uses: actions/upload-artifact@v4
+        run: python3 .github/scripts/anotar.py news.log
+
+  app:
+    name: App
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
         with:
-          name: test-report
-          path: app/build/reports/tests/
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Compilar y revisar (lint)
+        shell: bash
+        run: ./gradlew --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug 2>&1 | tee app.log
+
+      # Sin los secretos cargados (o en un pull request ajeno) se arma sin firmar, solo para probar que R8 anda.
+      - name: APK de publicación
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            export KEYSTORE_FILE="$RUNNER_TEMP/otternews.p12"
+            (umask 077; printf %s "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE")
+            trap 'rm -f "$KEYSTORE_FILE"' EXIT
+          else
+            echo "::notice title=APK sin firmar::Faltan los secretos KEYSTORE_BASE64 y KEYSTORE_PASSWORD."
+          fi
+          unset KEYSTORE_BASE64
+          ./gradlew --no-daemon --console=plain :app:assembleRelease 2>&1 | tee release.log
+          if [ -n "${KEYSTORE_FILE:-}" ]; then
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify -v --print-certs \
+              app/build/outputs/apk/release/app-release.apk | tee firma.log
+            # La huella es pública: sirve para comprobar que siempre firma la misma clave.
+            huella=$(sed -n 's/.*certificate SHA-256 digest: //p' firma.log | sort -u | paste -sd' ')
+            clave=$(sed -nE 's/.*key (algorithm|size \(bits\)): //p' firma.log | paste -sd' ')
+            echo "::notice title=APK firmado::Clave $clave, certificado SHA-256 $huella"
+          fi
+
+      - name: Anotar los errores
+        if: failure()
+        run: python3 .github/scripts/anotar.py app.log release.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OtterNews-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pruebas
+          path: app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('app/build/outputs/apk/release/app-release.apk') != ''
+        with:
+          name: OtterNews
+          path: app/build/outputs/apk/release/app-release.apk
+
+  abre:
+    name: En el emulador
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OtterNews-debug
+          path: apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: pruebas
+          path: pruebas
+      # La firmada, tal cual se publica: se instala y tiene que abrir. Sin los secretos no está.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: OtterNews
+          path: firmado
+      - name: Permitir KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # El servidor de juguete de OtterNews de escritorio, en una versión fija.
+      - name: Levantar un servidor de noticias
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libglib2.0-dev
+          .github/scripts/nntpd.sh /tmp/nntpd
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          script: .github/scripts/abrir.sh apk/*.apk pruebas/*.apk

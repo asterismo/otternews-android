@@ -1,52 +1,79 @@
-# tildenews-android
-Usenet for the tildeverse: a minimal, forum-like newsgroup client for Android (GPLv3)
+# OtterNews para Android
 
-TildeNews is a text-only NNTP newsreader made for the small, friendly news servers
-of the tildeverse. No binaries, no NZB, no big downloads: just discussions.
+Lector de grupos de noticias (Usenet) libre y liviano, solo de texto, pensado para los
+servidores del tildeverso. Es la versión Android de
+[OtterNews de escritorio](https://github.com/asterismo/otternews) y hace juego con
+[PelicanMail para Android](https://github.com/asterismo/pelicanmail-android).
 
-## Features (0.1, early)
+**Está en construcción.** Ya se puede leer y publicar, pero todavía falta para la 0.1.0.
 
-- Several servers, each with its own identity (name, e-mail, signature)
-- TLS, STARTTLS or plain connections; AUTHINFO USER/PASS
-- Group list with descriptions, search and subscriptions
-- Topics shown like a forum: subject, starter, replies, last activity, unread count
-- Read a topic as a flat, chronological conversation or as a reply tree
-- Long quotes collapsed, signatures dimmed
-- Reply and start new topics (plain text, UTF-8, proper References and Followup-To)
-- Local cache (SQLite) of headers and articles, read marks per server
-- Server passwords encrypted with an AES-GCM key held in the Android Keystore
-- Topic search by subject, author, or the text of downloaded articles
-- Only fetches headers (OVER/XOVER) for lists; article bodies are loaded when you open them
+## Qué hace hoy
 
-## Building
+- Varios servidores, cada uno con su nombre, correo y firma
+- SSL/TLS o STARTTLS, con usuario y contraseña si el servidor los pide
+- Lista de grupos con descripciones, búsqueda y suscripciones
+- Temas como en un foro: asunto, autor, respuestas, última actividad y no leídos
+- Búsqueda de temas por asunto, autor o texto de los mensajes ya abiertos
+- El tema como conversación o como árbol, con las citas largas plegadas y la firma atenuada
+- Responder y crear temas, en texto plano
+- Contraseñas cifradas con el Keystore de Android, y sin copia automática del sistema
 
-Requirements: JDK 17 and the Android SDK (platform 35).
+En inglés, español, portugués, francés, italiano y alemán. Desde Android 8.0.
+
+## Qué falta para la 0.1.0
+
+- Aceptar certificados por su huella SHA-256, y dejar de admitir conexiones sin cifrar
+- Servidores ya cargados: tilde.club, tilde.green y Eternal September
+- Marcas de leído compatibles con las del escritorio (`.newsrc`)
+- Buscar dentro del tema y en todos los grupos
+- Borradores, y responder al autor por correo
+- Canales RSS y Atom
+- Respaldo compatible con el de escritorio, en las dos direcciones
+- Grupos enteros sin conexión y aviso de mensajes nuevos
+
+## Compilar
+
+Hace falta el JDK 17 y el SDK de Android (plataforma 35).
 
 ```sh
-./gradlew testDebugUnitTest   # NNTP client, MIME/parsing and threading tests
-./gradlew assembleDebug       # app/build/outputs/apk/debug/
+./gradlew assembleDebug        # app/build/outputs/apk/debug/
 ```
 
-Every push is built by GitHub Actions; the debug APK is attached to each run as an artifact.
+GitHub Actions compila cada cambio y deja el APK en la corrida. El de depuración se instala
+al lado de la versión firmada, como otra app.
 
-## Code layout
+### Pruebas
 
-| Path | What |
+El protocolo está en `news/`, en Kotlin sin nada de Android, así que se prueba sin el SDK.
+Una parte usa el servidor de juguete de OtterNews de escritorio, que se compila en C:
+
+```sh
+sudo apt install build-essential libglib2.0-dev
+.github/scripts/nntpd.sh /tmp/nntpd
+NNTPD_PORT=11119 ./gradlew -p news test
+```
+
+Sin `NNTPD_PORT` corren solo las demás. En GitHub, además, la app se prueba en un emulador
+contra ese servidor: agrega el servidor, busca un tema, lo lee y responde.
+
+### Firma
+
+El APK de publicación se firma si están estas variables de entorno (en GitHub salen de los
+secretos `KEYSTORE_BASE64` y `KEYSTORE_PASSWORD`):
+
+| Variable | Qué es |
 | --- | --- |
-| `app/src/main/java/.../nntp/` | Pure-Kotlin NNTP client, article/MIME parsing, threading, post builder (no Android dependencies, unit-tested) |
-| `app/src/main/java/.../data/` | SQLite cache and the repository that syncs with the servers |
-| `app/src/main/java/.../ui/` | Jetpack Compose screens |
+| `KEYSTORE_FILE` | archivo PKCS#12 con la clave, de alias `otternews` |
+| `KEYSTORE_PASSWORD` | su contraseña |
 
-## Roadmap
+## El código
 
-- Server presets for known tildeverse news servers
-- English and Spanish translations (the UI is currently in Spanish)
-- Mark threads as read/unread, kill-file, "watch thread"
-- Optional monospace reading mode for ASCII art
-- `.newsrc` import/export
-- Background check for new messages
-- Releases on IzzyOnDroid / F-Droid
+| Carpeta | Qué hay |
+| --- | --- |
+| `news/` | protocolo, sin dependencias de Android (NNTP, MIME, hilos y armado de mensajes) |
+| `app/` | la app: pantallas en Jetpack Compose, copia local en SQLite, tema y textos |
+| `.github/` | compilación, pruebas y anotación de errores |
 
-## License
+## Licencia
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+GNU GPL v3 o posterior. Ver [LICENSE](LICENSE). Copyright © 2026 Santiago Roland Alvarez (@asterismo).

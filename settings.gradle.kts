@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TildeNews"
-include(":app")
+rootProject.name = "OtterNews"
+include(":app", ":news")

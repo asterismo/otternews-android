@@ -4,23 +4,46 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// La clave de firma llega por variables de entorno (en GitHub, desde los secretos del repo).
+// Sin ellas, el APK de publicación se arma igual pero queda sin firmar.
+val keystorePath: String? = System.getenv("KEYSTORE_FILE")
+
 android {
-    namespace = "io.github.asterismo.tildenews"
+    namespace = "io.github.asterismo.otternews"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "io.github.asterismo.tildenews"
+        applicationId = "io.github.asterismo.otternews"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storeType = "PKCS12"
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = "otternews"
+                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            // Se instala al lado de la versión firmada, sin pisarle los datos.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -34,9 +57,16 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
-    // No Google dependency metadata blob in the APK (F-Droid / IzzyOnDroid friendly).
+    lint {
+        // Un texto sin traducir corta la compilación; que haya versiones nuevas, no.
+        error += listOf("MissingTranslation", "ExtraTranslation", "HardcodedText")
+        disable += listOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable", "OldTargetApi")
+    }
+
+    // Sin el bloque de metadatos de Google en el APK (para F-Droid e IzzyOnDroid).
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
@@ -44,6 +74,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":news"))
+
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
@@ -56,5 +88,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
 }

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Compose draws everything; this only sets the window before the first frame. -->
-    <style name="Theme.TildeNews" parent="android:Theme.Material.Light.NoActionBar">
+    <!-- Compose dibuja todo; esto es solo la ventana antes del primer cuadro. -->
+    <style name="Theme.OtterNews" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
     </style>
-    <color name="background">#F7FBF2</color>
-    <color name="ic_launcher_background">#1B5E20</color>
+    <color name="background">#F5FBF9</color>
+    <color name="ic_launcher_background">#BFEDE5</color>
 </resources>
