@@ -220,4 +220,8 @@
         <item quantity="one">%d flux ajouté</item>
         <item quantity="other">%d flux ajoutés</item>
     </plurals>
+    <plurals name="backup_messages_count">
+        <item quantity="one">%d message</item>
+        <item quantity="other">%d messages</item>
+    </plurals>
 </resources>

@@ -76,6 +76,7 @@ fun HomeScreen(vm: MainViewModel) {
                 OverflowMenu(
                     listOf(
                         R.string.drafts to { vm.push(Screen.Drafts) },
+                        R.string.backup to { vm.push(Screen.Backup(BackupForm(vm))) },
                         R.string.preferences to { vm.push(Screen.Preferences) },
                         R.string.log to { vm.push(Screen.Log) },
                         R.string.about to { vm.push(Screen.About) },

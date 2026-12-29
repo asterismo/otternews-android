@@ -220,4 +220,8 @@
         <item quantity="one">%d canal agregado</item>
         <item quantity="other">%d canales agregados</item>
     </plurals>
+    <plurals name="backup_messages_count">
+        <item quantity="one">%d mensaje</item>
+        <item quantity="other">%d mensajes</item>
+    </plurals>
 </resources>

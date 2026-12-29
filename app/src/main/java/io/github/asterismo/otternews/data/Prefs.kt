@@ -37,6 +37,19 @@ class Prefs(private val file: File) {
         _settings.value = s
     }
 
+    /** Todo lo guardado, también lo que solo usa el escritorio. */
+    @Synchronized
+    fun raw(): KeyFile = KeyFile.load(file).also { write(it, "", now) }
+
+    /** Suma o cambia lo que trae [from]. */
+    @Synchronized
+    fun merge(from: KeyFile, replace: Boolean = false) {
+        val kf = if (replace) KeyFile() else KeyFile.load(file)
+        for (g in from.groupNames) for (k in from.keys(g)) from.string(g, k)?.let { kf.set(g, k, it) }
+        kf.save(file)
+        reload()
+    }
+
     @Synchronized
     fun reload() {
         _settings.value = read(KeyFile.load(file), "")

@@ -63,6 +63,7 @@ fun OtterNewsApp(vm: MainViewModel) {
                 Screen.Preferences -> PreferencesScreen(vm)
                 Screen.Drafts -> DraftsScreen(vm)
                 is Screen.AddFeed -> AddFeedScreen(vm, s.form)
+                is Screen.Backup -> BackupScreen(vm, s.form)
                 Screen.Search -> SearchScreen(vm)
                 is Screen.EditServer -> EditServerScreen(vm, s.form)
                 is Screen.Groups -> GroupsScreen(vm, s.serverId)

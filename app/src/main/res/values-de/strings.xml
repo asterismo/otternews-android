@@ -218,4 +218,8 @@
         <item quantity="one">%d Feed hinzugefügt</item>
         <item quantity="other">%d Feeds hinzugefügt</item>
     </plurals>
+    <plurals name="backup_messages_count">
+        <item quantity="one">%d Nachricht</item>
+        <item quantity="other">%d Nachrichten</item>
+    </plurals>
 </resources>

@@ -158,6 +158,9 @@ object FeedEntries {
     /** Las que se guardan por canal. */
     const val MAX = 500
 
+    /** Una entrada más larga que esto se corta: es un libro, o un error. */
+    private const val MAX_CONTENT = 300_000
+
     fun messageId(feedId: String, guid: String): String = "<${FeedParser.sha1("$feedId|$guid")}@canal.otternews>"
 
     /** Las que no están en [seen], de la más vieja a la más nueva, numeradas desde [last] + 1. */
@@ -176,7 +179,7 @@ object FeedEntries {
         val raw = buildString {
             append("Message-ID: $id\nFrom: $from\nSubject: ${it.title}\nDate: ${Dates.format(Date(it.date))}\nNewsgroups: $feedId\n")
             it.link?.let { l -> FeedParser.line(l) }?.let { l -> append("Content-Base: $l\nX-Link: $l\n") }
-            append("Content-Type: text/${if (it.html) "html" else "plain"}; charset=UTF-8\n\n${it.content}\n")
+            append("Content-Type: text/${if (it.html) "html" else "plain"}; charset=UTF-8\n\n${it.content.take(MAX_CONTENT)}\n")
         }
         val bytes = raw.toByteArray()
         return FeedEntry(it.guid, Overview(number, it.title, from, it.date, id, emptyList(), bytes.size, raw.count { c -> c == '\n' }), bytes)

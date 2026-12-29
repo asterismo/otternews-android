@@ -33,6 +33,7 @@ import io.github.asterismo.otternews.news.BadAddressException
 import io.github.asterismo.otternews.news.HttpException
 import io.github.asterismo.otternews.news.InsecureRedirectException
 import io.github.asterismo.otternews.news.NotAFeedException
+import io.github.asterismo.otternews.news.NotBackupException
 import io.github.asterismo.otternews.news.TooLargeException
 import io.github.asterismo.otternews.news.NoEncryptionException
 import io.github.asterismo.otternews.news.UntrustedCertificateException
@@ -62,6 +63,7 @@ sealed interface Screen {
     /** [query] viene de una búsqueda: se resalta en el tema. */
     class TopicView(val serverId: Long, val group: String, val messageId: String, val query: String = "") : Screen
     data object Drafts : Screen
+    class Backup(val form: BackupForm) : Screen
     class AddFeed(val form: FeedForm) : Screen
     class Compose(val form: ComposeForm) : Screen
 }
@@ -186,6 +188,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         is NoEncryptionException -> text(R.string.error_no_encryption)
         is UnencryptedServerException -> text(R.string.server_unencrypted)
         is HttpException -> if (e.status == 404) text(R.string.error_http_404) else text(R.string.error_http, e.status)
+        is NotBackupException -> text(R.string.backup_bad)
         is NotAFeedException -> text(R.string.error_not_feed)
         is BadAddressException -> text(R.string.error_address)
         is InsecureRedirectException -> text(R.string.error_insecure_redirect)

@@ -11,11 +11,18 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.github.asterismo.otternews.news.ActiveGroup
+import io.github.asterismo.otternews.news.CacheSource
+import io.github.asterismo.otternews.news.FeedConf
 import io.github.asterismo.otternews.news.FeedEntries
 import io.github.asterismo.otternews.news.FeedEntry
+import io.github.asterismo.otternews.news.FullBackup
+import io.github.asterismo.otternews.news.GroupInfo
 import io.github.asterismo.otternews.news.Overview
 import io.github.asterismo.otternews.news.OverviewParser
+import io.github.asterismo.otternews.news.SavedArticle
 import io.github.asterismo.otternews.news.Security
+import io.github.asterismo.otternews.news.ServerConf
+import java.io.File
 
 data class Server(
     val id: Long = 0,
@@ -32,6 +39,14 @@ data class Server(
     /** Huella SHA-256 del certificado que aceptó la persona. */
     val acceptedCert: String? = null,
     val organization: String = "",
+)
+
+fun ServerConf.toServer(id: Long = 0) = Server(
+    id, name, host, port, security, username, password, fromName, email, signature, acceptedCert, organization,
+)
+
+fun Server.toConf(newsrc: String, whole: List<String>) = ServerConf(
+    name, host, port, security, username, password, acceptedCert, fromName, fromEmail, organization, signature, newsrc, whole,
 )
 
 /** Un grupo de un servidor, o un canal RSS si [serverId] es [FEEDS]. */
@@ -72,6 +87,10 @@ data class FeedRow(
     val encrypted: Boolean get() = url.startsWith("https:", ignoreCase = true)
 }
 
+fun FeedConf.toRow(id: String) = FeedRow(id, title, url, site, titleAuto, etag, lastModified)
+
+fun FeedRow.toConf() = FeedConf(title, url, site, titleAuto, etag, lastModified)
+
 /** Lo que se está escribiendo. Hay uno por mensaje que se responde, y uno por grupo para temas nuevos. */
 data class Draft(
     val serverId: Long,
@@ -92,7 +111,7 @@ data class Draft(
  * La copia local: servidores, lista de grupos, encabezados, artículos como llegaron y el .newsrc de cada servidor.
  * SQLite a mano, sin generar código: el esquema es chico.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 5) {
+class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 6) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -106,7 +125,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         createCache(db)
         createDrafts(db)
         createFeeds(db)
+        createGroupPrefs(db)
     }
+
+    /** Lo que se eligió para cada grupo o canal: bajarlo entero, avisar. */
+    private fun createGroupPrefs(db: SQLiteDatabase) = db.execSQL(
+        """CREATE TABLE group_pref (
+            server_id INTEGER NOT NULL, grp TEXT NOT NULL, whole INTEGER NOT NULL DEFAULT 0, notify INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (server_id, grp))""",
+    )
 
     private fun createFeeds(db: SQLiteDatabase) {
         db.execSQL(
@@ -165,6 +192,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         }
         if (oldVersion < 4) createDrafts(db)
         if (oldVersion < 5) createFeeds(db)
+        if (oldVersion < 6) createGroupPrefs(db)
     }
 
     // ------------------------------------------------------------------ servers
@@ -211,7 +239,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         val db = writableDatabase
         val arg = arrayOf(id.toString())
         db.transaction {
-            for (t in listOf("grp", "overview", "article", "newsrc", "draft")) delete(t, "server_id = ?", arg)
+            for (t in listOf("grp", "overview", "article", "newsrc", "draft", "group_pref")) delete(t, "server_id = ?", arg)
             delete("server", "id = ?", arg)
         }
     }
@@ -234,13 +262,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
     fun replaceGroupList(serverId: Long, active: List<ActiveGroup>, descriptions: Map<String, String>) {
         writableDatabase.transaction {
             delete("grp", "server_id = ?", arrayOf(serverId.toString()))
-            for (g in active) {
-                insertWithOnConflict("grp", null, ContentValues().apply {
-                    put("server_id", serverId); put("name", g.name)
-                    put("description", descriptions[g.name].orEmpty()); put("status", g.status)
-                }, SQLiteDatabase.CONFLICT_REPLACE)
-            }
+            for (g in active) insertGroup(serverId, g.name, descriptions[g.name].orEmpty(), g.status)
         }
+    }
+
+    private fun insertGroup(serverId: Long, name: String, description: String, status: String) {
+        writableDatabase.insertWithOnConflict("grp", null, ContentValues().apply {
+            put("server_id", serverId); put("name", name); put("description", description); put("status", status)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     fun newsrc(serverId: Long): String =
@@ -377,6 +406,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         forgetGroup(GroupRow.FEEDS, id)
         writableDatabase.transaction {
             delete("feed_guid", "feed = ?", arrayOf(id))
+            delete("group_pref", "server_id = ? AND grp = ?", arrayOf(GroupRow.FEEDS.toString(), id))
             delete("feed", "id = ?", arrayOf(id))
         }
     }
@@ -407,6 +437,111 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         }
     }
 
+    // --------------------------------------------------- preferencias por grupo
+
+    /** Los grupos que se bajan enteros. */
+    fun whole(serverId: Long): Set<String> = marked(serverId, "whole = 1")
+
+    /** Los que no avisan. */
+    fun silent(serverId: Long): Set<String> = marked(serverId, "notify = 0")
+
+    private fun marked(serverId: Long, where: String): Set<String> =
+        readableDatabase.rawQuery("SELECT grp FROM group_pref WHERE server_id = ? AND $where ORDER BY grp", arrayOf(serverId.toString()))
+            .use { c -> c.map { c.getString(0) } }.toSet()
+
+    fun setWhole(serverId: Long, group: String, on: Boolean) = setPref(serverId, group, "whole", on)
+
+    fun setNotify(serverId: Long, group: String, on: Boolean) = setPref(serverId, group, "notify", on)
+
+    private fun setPref(serverId: Long, group: String, column: String, on: Boolean) = writableDatabase.transaction {
+        insertWithOnConflict("group_pref", null, ContentValues().apply { put("server_id", serverId); put("grp", group) }, SQLiteDatabase.CONFLICT_IGNORE)
+        update("group_pref", ContentValues().apply { put(column, if (on) 1 else 0) }, "server_id = ? AND grp = ?", arrayOf(serverId.toString(), group))
+    }
+
+    // --------------------------------------------------------------- respaldos
+
+    /** Copia todo en [file], para poder volver atrás. Las contraseñas siguen cifradas con la clave del teléfono. */
+    fun copyTo(file: File) = attached(file) {
+        for (t in TABLES) execSQL("CREATE TABLE otra.$t AS SELECT * FROM main.$t")
+    }
+
+    /** Reemplaza todo por lo que hay en [file]. */
+    fun restoreFrom(file: File) = attached(file) {
+        for (t in TABLES) {
+            fun columns(db: String) = rawQuery("PRAGMA $db.table_info($t)", null).use { c -> c.map { c.str("name") } }
+            val both = columns("main").intersect(columns("otra").toSet()).joinToString(", ")
+            execSQL("DELETE FROM main.$t")
+            // La copia pudo haberse hecho con una versión anterior de la app.
+            if (both.isNotEmpty()) execSQL("INSERT INTO main.$t ($both) SELECT $both FROM otra.$t")
+        }
+    }
+
+    private fun attached(file: File, block: SQLiteDatabase.() -> Unit) {
+        val db = writableDatabase
+        db.execSQL("ATTACH DATABASE ? AS otra", arrayOf(file.path))
+        try {
+            db.transaction { block() }
+        } finally {
+            db.execSQL("DETACH DATABASE otra")
+        }
+    }
+
+    /** Reemplaza todo por un respaldo. Si algo falla queda como estaba. */
+    fun replaceAll(b: FullBackup.Opened, progress: (Int) -> Unit) = writableDatabase.transaction {
+        for (t in TABLES) delete(t, null, null)
+        var count = 0
+        for ((key, s) in b.backup.servers) {
+            val id = saveServer(s.toServer())
+            saveNewsrc(id, s.newsrc)
+            for (g in s.whole) setWhole(id, g, true)
+            for (g in b.groupList(key)) insertGroup(id, g.name, g.description, g.status)
+            count = copyCache(b, key, id, b.groups(key), count, progress)
+        }
+        for ((id, f) in b.backup.feeds) {
+            saveFeed(f.toRow(id))
+            for ((guid, n) in b.guids(id)) {
+                insertWithOnConflict("feed_guid", null, ContentValues().apply {
+                    put("feed", id); put("guid", guid); put("number", n)
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+        }
+        saveNewsrc(GroupRow.FEEDS, b.backup.feedsNewsrc)
+        copyCache(b, FullBackup.FEEDS, GroupRow.FEEDS, b.groups(FullBackup.FEEDS).filter { it in b.backup.feeds }, count, progress)
+    }
+
+    private fun copyCache(b: FullBackup.Opened, key: String, id: Long, groups: List<String>, before: Int, progress: (Int) -> Unit): Int {
+        var count = before
+        for (g in groups) {
+            val list = b.overviews(key, g)
+            insertOverviews(id, g, list)
+            for (o in list) {
+                val a = b.article(key, o.messageId) ?: continue
+                saveArticle(id, o.messageId, a.raw, a.used)
+                progress(++count)
+            }
+        }
+        return count
+    }
+
+    /** Lo que está bajado, para «Exportar todo». */
+    inner class Cache(private val ids: Map<String, Long>) : CacheSource {
+        override fun groupList(server: String): List<GroupInfo> = if (server == FullBackup.FEEDS) emptyList() else this@Store.groups(ids.getValue(server)).map {
+            GroupInfo(it.name, 0, maxNumber(it.serverId, it.name), it.status.ifEmpty { "y" }, it.description)
+        }
+
+        override fun groups(server: String): List<String> =
+            readableDatabase.rawQuery("SELECT DISTINCT grp FROM overview WHERE server_id = ? ORDER BY grp", arrayOf(ids.getValue(server).toString()))
+                .use { c -> c.map { c.getString(0) } }
+
+        override fun overviews(server: String, group: String): List<Overview> = this@Store.overviews(ids.getValue(server), group)
+
+        override fun article(server: String, messageId: String): SavedArticle? =
+            readableDatabase.rawQuery("SELECT raw, used FROM article WHERE server_id = ? AND msgid = ?", arrayOf(ids.getValue(server).toString(), messageId))
+                .use { c -> if (c.moveToFirst()) SavedArticle(c.getBlob(0), c.getLong(1)) else null }
+
+        override fun guids(feed: String): Map<String, Long> = this@Store.guids(feed)
+    }
+
     // --------------------------------------------------------------- borradores
 
     fun drafts(): List<Draft> = readableDatabase.rawQuery("SELECT * FROM draft ORDER BY updated DESC", null).use { c ->
@@ -434,6 +569,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
 
     private companion object {
         const val UNENCRYPTED = "NONE"
+        val TABLES = listOf("server", "grp", "overview", "article", "newsrc", "draft", "feed", "feed_guid", "group_pref")
     }
 }
 

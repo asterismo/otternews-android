@@ -6,10 +6,16 @@
 package io.github.asterismo.otternews.data
 
 import android.content.Context
+import android.os.Build
+import io.github.asterismo.otternews.BuildConfig
 import io.github.asterismo.otternews.news.Addresses
 import io.github.asterismo.otternews.news.Article
 import io.github.asterismo.otternews.news.ArticleParser
+import io.github.asterismo.otternews.news.ConfigText
 import io.github.asterismo.otternews.news.FeedEntries
+import io.github.asterismo.otternews.news.FullBackup
+import io.github.asterismo.otternews.news.KeyFile
+import io.github.asterismo.otternews.news.ServerConf
 import io.github.asterismo.otternews.news.FeedParser
 import io.github.asterismo.otternews.news.Http
 import io.github.asterismo.otternews.news.NotAFeedException
@@ -31,6 +37,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -48,6 +55,11 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 data class ConnectionTest(val postingAllowed: Boolean, val authenticated: Boolean, val security: Security)
@@ -74,7 +86,7 @@ data class SearchHit(val group: GroupRow, val topic: Topic, val count: Int)
 data class SearchProgress(val searched: Int, val total: Int, val hits: List<SearchHit>, val done: Boolean)
 
 /** Habla con los servidores y mantiene la copia local. Una conexión por servidor, en paralelo entre servidores. */
-class NewsRepository(context: Context) {
+class NewsRepository(private val context: Context) {
     val store = Store(context)
     val prefs = Prefs(File(context.filesDir, "otternews.conf"))
 
@@ -506,6 +518,145 @@ class NewsRepository(context: Context) {
     fun cleanUp() = scope.launch(Dispatchers.IO) {
         val days = prefs.now.cacheDays
         if (days > 0) store.expireArticles(System.currentTimeMillis() - days * 86_400_000L)
+    }
+
+    // --------------------------------------------------------------- respaldos
+
+    private fun stamp() = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date())
+    private fun confs(): Map<Long, ServerConf> = store.servers().associate { it.id to it.toConf(newsrc(it.id).toString(), store.whole(it.id).toList()) }
+
+    /** «Exportar configuración» del escritorio, sin las contraseñas. */
+    suspend fun exportConfig(): String = io {
+        ConfigText.write(BuildConfig.VERSION_NAME, stamp(), confs().values.toList(), store.feeds().map { it.toConf() }, prefs.raw())
+    }
+
+    /** Suma un archivo de configuración a lo que hay: nunca borra nada. Devuelve cuántos agregó y cuántos puso al día. */
+    suspend fun importConfig(c: ConfigText, withPrefs: Boolean): Pair<Int, Int> = io {
+        var added = 0
+        var updated = 0
+        for (n in c.servers) {
+            val old = store.servers().firstOrNull { it.toConf("", emptyList()).same(n) }
+            val id = if (old == null) store.saveServer(n.toServer()) else {
+                disconnect(old.id)
+                store.saveServer(
+                    n.toServer(old.id).copy(
+                        host = old.host, password = n.password.ifEmpty { old.password }, acceptedCert = n.acceptedCert ?: old.acceptedCert,
+                        // Un archivo viejo no puede dejar sin cifrar algo que ya va cifrado.
+                        security = n.security ?: old.security,
+                    ),
+                )
+            }
+            if (old == null) added++ else updated++
+            editNow(id) { it.merge(n.newsrc) }
+            for (g in n.whole) store.setWhole(id, g, true)
+        }
+        for (n in c.feeds) {
+            val old = store.feeds().firstOrNull { it.url.equals(n.url, ignoreCase = true) }
+            if (old == null) {
+                store.saveFeed(n.toRow(store.newFeedId()))
+                added++
+            } else {
+                store.saveFeed(old.copy(title = if (n.titleAuto) old.title else n.title, titleAuto = old.titleAuto && n.titleAuto, site = old.site.ifEmpty { n.site }))
+                updated++
+            }
+        }
+        if (withPrefs) prefs.merge(KeyFile().also { c.copyPrefs(it) })
+        added to updated
+    }.also {
+        reloadServers()
+        changed()
+        refreshAll()
+    }
+
+    /** «Exportar todo» del escritorio: cifrado con [passphrase]. */
+    suspend fun exportAll(out: OutputStream, passphrase: String, withMessages: Boolean, progress: (Int) -> Unit) = io {
+        val all = confs()
+        val names = all.keys.withIndex().associate { (i, id) -> "servidor-${i + 1}" to id }
+        FullBackup(names.mapValues { all.getValue(it.value) }, store.feeds().associate { it.id to it.toConf() }, newsrc(GroupRow.FEEDS).toString(), prefs.raw())
+            .write(
+                out, passphrase, BuildConfig.VERSION_NAME, stamp(), Build.MODEL,
+                if (withMessages) store.Cache(names + (FullBackup.FEEDS to GroupRow.FEEDS)) else null, progress,
+            )
+    }
+
+    private val staging = File(context.cacheDir, "importar")
+    private val previousDir = File(context.filesDir, "anterior")
+    private val previousDb = File(previousDir, "otternews.db")
+    private val previousConf = File(previousDir, "otternews.conf")
+
+    /** Abre un respaldo sin tocar nada de lo que hay. */
+    suspend fun openAll(input: InputStream, passphrase: String, progress: (Int) -> Unit): FullBackup.Opened = io {
+        staging.deleteRecursively()
+        staging.mkdirs()
+        try {
+            FullBackup.open(input, staging, passphrase, progress)
+        } catch (e: Exception) {
+            staging.deleteRecursively()
+            throw e
+        }
+    }
+
+    fun forgetOpened() {
+        scope.launch(Dispatchers.IO) { staging.deleteRecursively() }
+    }
+
+    /** Reemplaza todo por el respaldo, y aparta lo que había. */
+    suspend fun applyAll(b: FullBackup.Opened, progress: (Int) -> Unit) = replacing {
+        store.replaceAll(b, progress)
+        prefs.merge(b.backup.prefs, replace = true)
+        staging.deleteRecursively()
+    }
+
+    /** Cuándo se apartó lo que había antes de importar, o null si no hay nada. */
+    suspend fun previous(): Long? = io { previousDb.takeIf { it.isFile }?.lastModified() }
+
+    /** Vuelve a lo que había antes; lo de ahora pasa a ser lo apartado. */
+    suspend fun restorePrevious() {
+        val from = File(context.cacheDir, "volver.db")
+        val conf = File(context.cacheDir, "volver.conf")
+        replacing {
+            previousDb.copyTo(from, overwrite = true)
+            if (previousConf.isFile) previousConf.copyTo(conf, overwrite = true)
+            store.restoreFrom(from)
+            prefs.merge(KeyFile.load(conf), replace = true)
+        }
+        from.delete()
+        conf.delete()
+    }
+
+    suspend fun forgetPrevious() = io { previousDir.deleteRecursively() }
+
+    private suspend fun replacing(block: suspend () -> Unit) {
+        jobs.values.toList().forEach { it.cancelAndJoin() }
+        slots.keys.toList().forEach { disconnect(it) }
+        io {
+            val aside = File(context.filesDir, "anterior.nuevo")
+            aside.deleteRecursively()
+            aside.mkdirs()
+            val had = store.servers().isNotEmpty() || store.feeds().isNotEmpty()
+            if (had) {
+                store.copyTo(File(aside, previousDb.name))
+                prefs.raw().save(File(aside, previousConf.name))
+            }
+            try {
+                block()
+            } catch (e: Exception) {
+                aside.deleteRecursively()
+                throw e
+            }
+            if (had) {
+                previousDir.deleteRecursively()
+                aside.renameTo(previousDir)
+            } else {
+                aside.deleteRecursively()
+            }
+        }
+        newsrcs.clear()
+        lastSync.clear()
+        _states.value = emptyMap()
+        _feedErrors.value = emptyMap()
+        reloadServers()
+        changed()
     }
 
     // ----------------------------------------------------------------- conexión
