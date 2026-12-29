@@ -5,6 +5,7 @@
  */
 package io.github.asterismo.otternews
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,5 +24,24 @@ class MainActivity : ComponentActivity() {
         setContent {
             OtterTheme { OtterNewsApp(vm) }
         }
+        // Al recrearse por un giro llega el mismo pedido, que ya se atendió.
+        if (savedInstanceState == null) vm.handle(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        vm.handle(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vm.repo.visible(true)
+        CheckWorker.clear(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        vm.repo.visible(false)
+        vm.saveUnfinished()
     }
 }

@@ -58,6 +58,10 @@ data class GroupRow(
     /** "y", "m" (moderado) o "n" (solo lectura). */
     val status: String = "y",
     val unread: Int = 0,
+    /** Se baja entero, para leer sin conexión. */
+    val whole: Boolean = false,
+    /** Avisa cuando hay mensajes nuevos. */
+    val notify: Boolean = true,
 ) {
     val isFeed: Boolean get() = serverId == FEEDS
 
@@ -111,7 +115,7 @@ data class Draft(
  * La copia local: servidores, lista de grupos, encabezados, artículos como llegaron y el .newsrc de cada servidor.
  * SQLite a mano, sin generar código: el esquema es chico.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 6) {
+class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 7) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -132,6 +136,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
     private fun createGroupPrefs(db: SQLiteDatabase) = db.execSQL(
         """CREATE TABLE group_pref (
             server_id INTEGER NOT NULL, grp TEXT NOT NULL, whole INTEGER NOT NULL DEFAULT 0, notify INTEGER NOT NULL DEFAULT 1,
+            seen INTEGER,
             PRIMARY KEY (server_id, grp))""",
     )
 
@@ -192,7 +197,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         }
         if (oldVersion < 4) createDrafts(db)
         if (oldVersion < 5) createFeeds(db)
-        if (oldVersion < 6) createGroupPrefs(db)
+        if (oldVersion < 6) createGroupPrefs(db) else if (oldVersion < 7) db.execSQL("ALTER TABLE group_pref ADD COLUMN seen INTEGER")
     }
 
     // ------------------------------------------------------------------ servers
@@ -373,9 +378,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         )
     }
 
-    /** Los artículos de los grupos que no se abrieron desde [before]. Los de los canales quedan: no se pueden volver a bajar. */
+    /** Los artículos que no se abrieron desde [before]. Los de los grupos enteros y los de los canales quedan: no se pueden volver a bajar. */
     fun expireArticles(before: Long) {
-        writableDatabase.delete("article", "used < ? AND server_id <> ?", arrayOf(before.toString(), GroupRow.FEEDS.toString()))
+        writableDatabase.delete(
+            "article",
+            """used < ? AND server_id <> ? AND NOT EXISTS (
+                SELECT 1 FROM overview o JOIN group_pref p ON p.server_id = o.server_id AND p.grp = o.grp
+                WHERE p.whole = 1 AND o.server_id = article.server_id AND o.msgid = article.msgid)""",
+            arrayOf(before.toString(), GroupRow.FEEDS.toString()),
+        )
     }
 
     /** El cifrado que terminó andando, si no era el que se había elegido. */
@@ -453,9 +464,25 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
 
     fun setNotify(serverId: Long, group: String, on: Boolean) = setPref(serverId, group, "notify", on)
 
-    private fun setPref(serverId: Long, group: String, column: String, on: Boolean) = writableDatabase.transaction {
+    /** Hasta qué número ya se avisó, o se vio con la app abierta; null si nunca se miró. */
+    fun seen(serverId: Long, group: String): Long? =
+        readableDatabase.rawQuery("SELECT seen FROM group_pref WHERE server_id = ? AND grp = ?", arrayOf(serverId.toString(), group))
+            .use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+
+    fun setSeen(serverId: Long, group: String, number: Long) = setPref(serverId, group, "seen", number)
+
+    /** Los mensajes de un grupo que faltan bajar, primero los últimos. */
+    fun missingArticles(serverId: Long, group: String): List<String> = readableDatabase.rawQuery(
+        """SELECT msgid FROM overview o WHERE server_id = ?1 AND grp = ?2
+           AND NOT EXISTS (SELECT 1 FROM article a WHERE a.server_id = o.server_id AND a.msgid = o.msgid) ORDER BY number DESC""",
+        arrayOf(serverId.toString(), group),
+    ).use { c -> c.map { c.getString(0) } }
+
+    private fun setPref(serverId: Long, group: String, column: String, on: Boolean) = setPref(serverId, group, column, if (on) 1L else 0L)
+
+    private fun setPref(serverId: Long, group: String, column: String, value: Long) = writableDatabase.transaction {
         insertWithOnConflict("group_pref", null, ContentValues().apply { put("server_id", serverId); put("grp", group) }, SQLiteDatabase.CONFLICT_IGNORE)
-        update("group_pref", ContentValues().apply { put(column, if (on) 1 else 0) }, "server_id = ? AND grp = ?", arrayOf(serverId.toString(), group))
+        update("group_pref", ContentValues().apply { put(column, value) }, "server_id = ? AND grp = ?", arrayOf(serverId.toString(), group))
     }
 
     // --------------------------------------------------------------- respaldos

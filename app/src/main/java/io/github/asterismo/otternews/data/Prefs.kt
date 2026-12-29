@@ -21,6 +21,12 @@ data class Settings(
     /** Los mensajes que no se abren en estos días se borran del teléfono. 0 es nunca. */
     val cacheDays: Int = 90,
     val wrap: Boolean = true,
+    /** Revisar cada 15 minutos y avisar. */
+    val check: Boolean = true,
+    /** Los grupos enteros se bajan solo por Wi-Fi, o por una red que no se cobre. */
+    val wifiOnly: Boolean = true,
+    /** Ya se pidió permiso para avisar. */
+    val asked: Boolean = false,
 )
 
 /** Las preferencias, con los nombres del otternews.conf del escritorio. */
@@ -56,6 +62,9 @@ class Prefs(private val file: File) {
     }
 
     companion object {
+        /** Lo que el escritorio no tiene. */
+        private const val ANDROID = "android"
+
         /** [prefix] es «pref-» en el archivo de configuración exportado. */
         fun read(kf: KeyFile, prefix: String): Settings {
             val d = Settings()
@@ -68,6 +77,9 @@ class Prefs(private val file: File) {
                 initialArticles = (kf.int(prefix + "red", "articulos_iniciales") ?: d.initialArticles).coerceIn(10, 100_000),
                 cacheDays = (kf.int(prefix + "red", "dias_cache") ?: d.cacheDays).coerceIn(0, 3650),
                 wrap = on("redactar", "ajustar_lineas", d.wrap),
+                check = on(ANDROID, "revisar", d.check),
+                wifiOnly = on(ANDROID, "completos_solo_wifi", d.wifiOnly),
+                asked = on(ANDROID, "permiso_pedido", d.asked),
             )
         }
 
@@ -80,6 +92,9 @@ class Prefs(private val file: File) {
             kf.set(prefix + "red", "articulos_iniciales", s.initialArticles)
             kf.set(prefix + "red", "dias_cache", s.cacheDays)
             set("redactar", "ajustar_lineas", s.wrap)
+            set(ANDROID, "revisar", s.check)
+            set(ANDROID, "completos_solo_wifi", s.wifiOnly)
+            set(ANDROID, "permiso_pedido", s.asked)
         }
     }
 }

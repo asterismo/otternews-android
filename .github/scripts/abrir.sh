@@ -32,6 +32,8 @@ fi
 abrir "$1" "$PKG"
 
 adb install -r "$2"
+# Sin esto, el pedido de permiso para avisar tapa la app en plena prueba.
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 adb shell am instrument -w -e servidor 10.0.2.2:11119 "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee pruebas.log
 if ! grep -q '^OK (' pruebas.log; then
     msg=$(head -c 3000 pruebas.log)

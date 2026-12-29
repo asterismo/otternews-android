@@ -235,6 +235,19 @@
     <string name="backup_previous_ok">Volver atrás</string>
     <string name="backup_restored">Quedó todo como antes de importar.</string>
     <string name="backup_forget_title">¿Borrar lo que quedó apartado?</string>
+    <string name="link_not_found">No está en ninguno de tus servidores.</string>
+    <string name="notify_channel">Mensajes nuevos</string>
+    <string name="notify_on">Avisar de lo nuevo</string>
+    <string name="notify_off">No avisar</string>
+    <string name="whole_on">Bajarlo entero, para leer sin conexión</string>
+    <string name="whole_off">Dejar de bajarlo entero</string>
+    <string name="whole_started">Se están bajando todos los mensajes del grupo.</string>
+    <string name="whole_later">Los mensajes se van a bajar cuando haya Wi-Fi.</string>
+    <string name="pref_check_title">En segundo plano</string>
+    <string name="pref_check">Revisar cada 15 minutos y avisar de lo nuevo</string>
+    <string name="pref_check_blocked">Android no deja que OtterNews muestre avisos.</string>
+    <string name="pref_check_open">Abrir los ajustes</string>
+    <string name="pref_wifi">Bajar los grupos enteros solo por Wi-Fi</string>
     <plurals name="replies">
         <item quantity="one">%d respuesta</item>
         <item quantity="many">%d respuestas</item>
@@ -260,5 +273,9 @@
     <plurals name="backup_messages_count">
         <item quantity="one">%d mensaje</item>
         <item quantity="other">%d mensajes</item>
+    </plurals>
+    <plurals name="notify_new">
+        <item quantity="one">%d mensaje nuevo</item>
+        <item quantity="other">%d mensajes nuevos</item>
     </plurals>
 </resources>

@@ -122,6 +122,15 @@ fun TopicsScreen(vm: MainViewModel, serverId: Long, group: String) {
                     (if (settings.unreadOnly) R.string.show_all else R.string.show_unread) to {
                         vm.repo.prefs.set(settings.copy(unreadOnly = !settings.unreadOnly))
                     },
+                    if (row.isFeed || server == null) null else (if (row.whole) R.string.whole_off else R.string.whole_on) to {
+                        vm.launch {
+                            val now = vm.repo.setWhole(server, group, !row.whole)
+                            if (!row.whole) vm.message = vm.text(if (now) R.string.whole_started else R.string.whole_later)
+                        }
+                    },
+                    if (!row.isFeed && !row.subscribed) null else (if (row.notify) R.string.notify_off else R.string.notify_on) to {
+                        vm.launch { vm.repo.setNotify(serverId, group, !row.notify) }
+                    },
                     if (row.isFeed) null else (if (row.subscribed) R.string.unsubscribe else R.string.subscribe) to {
                         vm.launch { vm.repo.setSubscribed(serverId, group, !row.subscribed) }
                     },

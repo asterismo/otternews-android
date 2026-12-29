@@ -9,6 +9,7 @@ import android.app.Application
 import android.content.res.Configuration
 import io.github.asterismo.otternews.data.NewsRepository
 import io.github.asterismo.otternews.news.Words
+import kotlin.concurrent.thread
 
 class OtterApp : Application() {
     /** Uno solo para toda la app: las pantallas y la revisión de fondo comparten conexiones. */
@@ -18,6 +19,7 @@ class OtterApp : Application() {
         super.onCreate()
         loadWords()
         repo.cleanUp()
+        thread { CheckWorker.schedule(this, repo.prefs.now.check) }
     }
 
     /** Cambió el idioma del teléfono. */

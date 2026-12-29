@@ -235,6 +235,19 @@
     <string name="backup_previous_ok">Zurückkehren</string>
     <string name="backup_restored">Alles ist wie vor dem Import.</string>
     <string name="backup_forget_title">Das Beiseitegelegte löschen?</string>
+    <string name="link_not_found">Auf keinem deiner Server vorhanden.</string>
+    <string name="notify_channel">Neue Nachrichten</string>
+    <string name="notify_on">Über Neues benachrichtigen</string>
+    <string name="notify_off">Nicht benachrichtigen</string>
+    <string name="whole_on">Ganz herunterladen, um offline zu lesen</string>
+    <string name="whole_off">Nicht mehr ganz herunterladen</string>
+    <string name="whole_started">Alle Nachrichten der Gruppe werden heruntergeladen.</string>
+    <string name="whole_later">Die Nachrichten werden heruntergeladen, sobald WLAN da ist.</string>
+    <string name="pref_check_title">Im Hintergrund</string>
+    <string name="pref_check">Alle 15 Minuten prüfen und über Neues benachrichtigen</string>
+    <string name="pref_check_blocked">Android lässt OtterNews keine Benachrichtigungen anzeigen.</string>
+    <string name="pref_check_open">Einstellungen öffnen</string>
+    <string name="pref_wifi">Ganze Gruppen nur über WLAN herunterladen</string>
     <plurals name="replies">
         <item quantity="one">%d Antwort</item>
         <item quantity="other">%d Antworten</item>
@@ -258,5 +271,9 @@
     <plurals name="backup_messages_count">
         <item quantity="one">%d Nachricht</item>
         <item quantity="other">%d Nachrichten</item>
+    </plurals>
+    <plurals name="notify_new">
+        <item quantity="one">%d neue Nachricht</item>
+        <item quantity="other">%d neue Nachrichten</item>
     </plurals>
 </resources>

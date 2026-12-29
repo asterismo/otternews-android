@@ -134,6 +134,10 @@ class ComposeForm(private val vm: MainViewModel, val server: Server, val group: 
         saved = d
     }
 
+    fun keep() {
+        vm.repo.scope.launch { save() }
+    }
+
     /** Al salir queda en los borradores, si se llegó a escribir algo. */
     fun leave() {
         vm.viewModelScope.launch { save() }

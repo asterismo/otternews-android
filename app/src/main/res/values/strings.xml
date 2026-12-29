@@ -236,6 +236,19 @@
     <string name="backup_previous_ok">Go back</string>
     <string name="backup_restored">Everything is as it was before the import.</string>
     <string name="backup_forget_title">Delete what was set aside?</string>
+    <string name="link_not_found">It is not on any of your servers.</string>
+    <string name="notify_channel">New messages</string>
+    <string name="notify_on">Notify me of new messages</string>
+    <string name="notify_off">Do not notify me</string>
+    <string name="whole_on">Download it whole, to read offline</string>
+    <string name="whole_off">Stop downloading it whole</string>
+    <string name="whole_started">Downloading all the messages of the group.</string>
+    <string name="whole_later">The messages will be downloaded when there is Wi-Fi.</string>
+    <string name="pref_check_title">In the background</string>
+    <string name="pref_check">Check every 15 minutes and notify me of new messages</string>
+    <string name="pref_check_blocked">Android is not letting OtterNews show notifications.</string>
+    <string name="pref_check_open">Open the settings</string>
+    <string name="pref_wifi">Download whole groups only over Wi-Fi</string>
     <plurals name="replies">
         <item quantity="one">%d reply</item>
         <item quantity="other">%d replies</item>
@@ -259,5 +272,9 @@
     <plurals name="backup_messages_count">
         <item quantity="one">%d message</item>
         <item quantity="other">%d messages</item>
+    </plurals>
+    <plurals name="notify_new">
+        <item quantity="one">%d new message</item>
+        <item quantity="other">%d new messages</item>
     </plurals>
 </resources>

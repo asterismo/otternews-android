@@ -18,7 +18,10 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.asterismo.otternews.OtterApp
+import io.github.asterismo.otternews.CheckWorker
 import io.github.asterismo.otternews.R
+import io.github.asterismo.otternews.news.NewsUrl
+import io.github.asterismo.otternews.news.Security
 import io.github.asterismo.otternews.data.ConnectionTest
 import io.github.asterismo.otternews.data.FeedRow
 import io.github.asterismo.otternews.data.GroupRow
@@ -149,11 +152,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Una dirección tocada en un mensaje. */
     fun open(url: String) {
+        NewsUrl.parse(url)?.let {
+            openNews(it)
+            return
+        }
         try {
             getApplication<Application>().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: ActivityNotFoundException) {
             message = text(R.string.no_app_for_link)
         }
+    }
+
+    private fun openNews(u: NewsUrl) = launch {
+        val all = repo.servers.first { it != null }.orEmpty()
+        val at = u.host
+        if (u.messageId != null) {
+            val found = repo.locate(u.messageId, at?.takeIf { h -> all.any { it.host.equals(h, ignoreCase = true) } })
+            if (found == null) message = text(R.string.link_not_found) else push(Screen.TopicView(found.first, found.second, u.messageId))
+            return@launch
+        }
+        val group = u.group
+        val known = all.filter { at == null || it.host.equals(at, ignoreCase = true) }
+        when {
+            // Un servidor que no está: se ofrece agregarlo.
+            at != null && known.isEmpty() -> {
+                val s = if (u.tls || u.port == 563) Security.TLS else Security.STARTTLS
+                push(Screen.EditServer(ServerForm(this@MainViewModel, null).apply { prefill(at, u.port ?: defaultPort(s), s) }))
+            }
+            group == null -> push(Screen.Groups(known.first().id))
+            else -> {
+                val s = known.firstOrNull { repo.group(it.id, group).subscribed } ?: known.firstOrNull { s -> repo.groupList(s.id).any { it.name == group } }
+                if (s == null) message = text(R.string.link_not_found) else push(Screen.Topics(s.id, group))
+            }
+        }
+    }
+
+    /** Lo que pide un aviso, o un enlace de otra app. */
+    fun handle(intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_VIEW -> NewsUrl.parse(intent.dataString.orEmpty())?.let { openNews(it) }
+            CheckWorker.OPEN -> {
+                val server = intent.getLongExtra(CheckWorker.SERVER, 0)
+                val group = intent.getStringExtra(CheckWorker.GROUP) ?: return
+                val message = intent.getStringExtra(CheckWorker.MESSAGE)
+                push(if (message == null) Screen.Topics(server, group) else Screen.TopicView(server, group, message))
+            }
+        }
+    }
+
+    /** Lo que se estaba escribiendo se guarda aunque Android cierre la app. */
+    fun saveUnfinished() {
+        for (e in stack) (e.screen as? Screen.Compose)?.form?.keep()
     }
 
     /** Los errores terminan en el aviso de abajo. */

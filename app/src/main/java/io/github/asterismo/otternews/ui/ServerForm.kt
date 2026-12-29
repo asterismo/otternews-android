@@ -75,6 +75,13 @@ class ServerForm(private val vm: MainViewModel, val original: Server?) {
         error = null
     }
 
+    /** De un enlace a un servidor que no está. */
+    fun prefill(h: String, p: Int, s: Security) {
+        host = h
+        security = s
+        port = p.toString()
+    }
+
     fun testAndSave() {
         if (!valid || busy) return
         error = null

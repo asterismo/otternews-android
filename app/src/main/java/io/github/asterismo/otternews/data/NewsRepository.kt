@@ -6,6 +6,8 @@
 package io.github.asterismo.otternews.data
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import io.github.asterismo.otternews.BuildConfig
 import io.github.asterismo.otternews.news.Addresses
@@ -156,7 +158,7 @@ class NewsRepository(private val context: Context) {
 
     private fun withUnread(g: GroupRow): GroupRow {
         val n = newsrc(g.serverId)
-        return g.copy(subscribed = n.isSubscribed(g.name), unread = n.unread(g.name, store.numbers(g.serverId, g.name)).size)
+        return g.copy(subscribed = n.isSubscribed(g.name), unread = n.unread(g.name, store.numbers(g.serverId, g.name)).size, whole = g.name in store.whole(g.serverId), notify = g.name !in store.silent(g.serverId))
     }
 
     suspend fun group(serverId: Long, name: String): GroupRow = io {
@@ -319,6 +321,122 @@ class NewsRepository(private val context: Context) {
         return got
     }
 
+    // ---------------------------------------------------------- grupos enteros
+
+    /** Los que ya no están en el servidor, para no pedirlos cada vez. */
+    private val goneArticles = ConcurrentHashMap.newKeySet<Pair<Long, String>>()
+
+    private fun mayDownload(): Boolean {
+        if (!prefs.now.wifiOnly) return true
+        val m = context.getSystemService(ConnectivityManager::class.java)
+        return m.getNetworkCapabilities(m.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+    }
+
+    /** Baja lo que falta de un grupo entero, de a tandas para que mientras tanto se pueda leer. */
+    private suspend fun downloadWhole(server: Server, group: String) {
+        val missing = io { store.missingArticles(server.id, group) }.filter { (server.id to it) !in goneArticles }
+        for (batch in missing.chunked(BATCH)) {
+            if (!mayDownload() || group !in io { store.whole(server.id) }) return
+            withClient(server) { c ->
+                for (id in batch) {
+                    try {
+                        store.saveArticle(server.id, id, c.raw(id), System.currentTimeMillis())
+                    } catch (e: NntpException) {
+                        if (e.code != 430 && e.code != 423) throw e
+                        goneArticles += server.id to id
+                    }
+                }
+            }
+        }
+    }
+
+    /** Devuelve false si queda para cuando haya Wi-Fi. */
+    suspend fun setWhole(server: Server, group: String, on: Boolean): Boolean {
+        io { store.setWhole(server.id, group, on) }
+        changed()
+        if (on) scope.launch { runCatching { downloadWhole(server, group) } }
+        return !on || mayDownload()
+    }
+
+    suspend fun setNotify(serverId: Long, group: String, on: Boolean) {
+        io { store.setNotify(serverId, group, on) }
+        changed()
+    }
+
+    // ------------------------------------------------------------------ avisos
+
+    /** Lo nuevo de un grupo o canal que todavía no se avisó. */
+    class Fresh(val group: GroupRow, val server: String?, val items: List<Overview>)
+
+    /** Con la app a la vista no se avisa nada. */
+    @Volatile
+    var visible = false
+        private set
+
+    fun visible(on: Boolean) {
+        visible = on
+        if (!on) scope.launch(Dispatchers.IO) { markSeen() }
+    }
+
+    private fun watched(): List<Pair<Server?, GroupRow>> =
+        store.servers().filter { it.security != null }.flatMap { s -> newsrc(s.id).subscribed.map { s to GroupRow(s.id, it) } } +
+            store.feeds().map { null to it.row() }
+
+    /** Anota que todo lo que hay ya se avisó. Si quedó vacío se conserva el número, salvo que nunca haya habido uno. */
+    private fun advance(g: GroupRow, seen: Long?): Long {
+        val max = store.maxNumber(g.serverId, g.name)
+        if (max != seen && (max > 0 || seen == null)) store.setSeen(g.serverId, g.name, max)
+        return max
+    }
+
+    /** Lo que llegó mientras se miraba la app cuenta como avisado. */
+    private fun markSeen() {
+        for ((_, g) in watched()) advance(g, store.seen(g.serverId, g.name))
+    }
+
+    /** La revisión de fondo: baja lo nuevo de todos y devuelve lo que hay que avisar. */
+    suspend fun check(): List<Fresh> {
+        coroutineScope {
+            io { store.servers() }.filter { it.security != null }.forEach { s -> launch { refresh(s).join() } }
+            launch { refreshFeeds().join() }
+        }
+        if (visible) return emptyList()
+        return io {
+            watched().mapNotNull { (s, g) ->
+                val seen = store.seen(g.serverId, g.name)
+                val max = advance(g, seen)
+                if (seen == null || max <= seen || g.name in store.silent(g.serverId)) return@mapNotNull null
+                val all = store.overviews(g.serverId, g.name).filter { it.number > seen }
+                val unread = newsrc(g.serverId).unread(g.name, all.map { it.number }).toSet()
+                all.filter { it.number in unread }.ifEmpty { null }?.let { Fresh(g, s?.name, it.sortedByDescending { o -> o.date }) }
+            }
+        }
+    }
+
+    // ----------------------------------------------------------- enlaces news:
+
+    /** Dónde está el mensaje de un enlace: servidor y grupo. Si no está bajado, se busca en los servidores. */
+    suspend fun locate(messageId: String, host: String?): Pair<Long, String>? {
+        val all = io { store.servers() }.filter { host == null || it.host.equals(host, ignoreCase = true) }
+        for (s in all) io { store.groupOf(s.id, messageId) }?.let { return s.id to it }
+        var failure: IOException? = null
+        for (s in all.filter { it.security != null }) {
+            val a = try {
+                article(s, s.id, messageId)
+            } catch (e: IOException) {
+                if (e !is NntpException) failure = e
+                continue
+            }
+            val groups = a.newsgroups
+            val g = groups.firstOrNull { newsrc(s.id).isSubscribed(it) } ?: groups.firstOrNull() ?: continue
+            // Con los encabezados del grupo se arma el tema; si ya no están, se muestra el mensaje solo.
+            runCatching { syncGroup(s, g) }
+            return s.id to g
+        }
+        failure?.let { throw it }
+        return null
+    }
+
     private fun editNow(serverId: Long, block: (Newsrc) -> Unit) {
         val n = newsrc(serverId)
         synchronized(n) {
@@ -346,6 +464,7 @@ class NewsRepository(private val context: Context) {
             for (g in io { newsrc(server.id).subscribed }) {
                 try {
                     total += syncGroup(server, g)
+                    if (g in io { store.whole(server.id) } && mayDownload()) downloadWhole(server, g)
                 } catch (e: NntpException) {
                     // Un grupo que ya no existe no frena a los demás.
                     if (e.code != 411) throw e
@@ -373,7 +492,14 @@ class NewsRepository(private val context: Context) {
 
     /** El tema donde está [messageId], aunque haya cambiado de raíz. */
     suspend fun topic(serverId: Long, group: String, messageId: String): TopicRow? =
-        topics(serverId, group).firstOrNull { t -> t.topic.rootId == messageId || messageId in t.topic.messageIds }
+        topics(serverId, group).firstOrNull { t -> t.topic.rootId == messageId || messageId in t.topic.messageIds } ?: alone(serverId, messageId)
+
+    /** Un mensaje que está bajado pero ya no figura en el grupo. */
+    private suspend fun alone(serverId: Long, messageId: String): TopicRow? {
+        val a = ArticleParser.parse(io { store.article(serverId, messageId) } ?: return null)
+        val o = Overview(0, a.subject, a.from, a.date, messageId, a.references, 0, 0)
+        return Threader.build(listOf(o)).firstOrNull()?.let { TopicRow(it, emptyList()) }
+    }
 
     suspend fun mark(serverId: Long, group: String, numbers: Collection<Long>, read: Boolean) {
         if (numbers.isNotEmpty()) editNewsrc(serverId) { n -> numbers.forEach { n.mark(group, it, read = read) } }
@@ -713,6 +839,7 @@ class NewsRepository(private val context: Context) {
 
     private companion object {
         const val CHUNK = 500L
+        const val BATCH = 20
         const val MAX_HITS = 2000
         const val SYNC_INTERVAL_MS = 5 * 60 * 1000L
     }
