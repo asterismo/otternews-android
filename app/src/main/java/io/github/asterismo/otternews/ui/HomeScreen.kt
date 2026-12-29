@@ -65,7 +65,7 @@ fun HomeScreen(vm: MainViewModel) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             AppBar(title = stringResource(R.string.app_name), busy = busy) {
-                if (!list.isNullOrEmpty()) {
+                if (!list.isNullOrEmpty() || vm.feeds.isNotEmpty()) {
                     IconButton(onClick = { vm.push(Screen.Search) }) {
                         Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search_all))
                     }
@@ -84,7 +84,7 @@ fun HomeScreen(vm: MainViewModel) {
             }
             when {
                 list == null -> Loading()
-                list.isEmpty() -> Welcome(vm)
+                list.isEmpty() && vm.feeds.isEmpty() -> Welcome(vm)
                 else -> PullToRefreshBox(isRefreshing = false, onRefresh = { vm.repo.refreshAll() }, modifier = Modifier.fillMaxSize()) {
                     // Lugar abajo para que el botón no tape el último grupo.
                     LazyColumn(
@@ -92,6 +92,7 @@ fun HomeScreen(vm: MainViewModel) {
                         contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 88.dp), verticalArrangement = ListSpacing,
                     ) {
                         items(list, key = { it.server.id }) { ServerCard(vm, it, states[it.server.id]) }
+                        if (vm.feeds.isNotEmpty()) item(key = "feeds") { FeedsCard(vm, vm.feeds) }
                     }
                 }
             }
@@ -106,6 +107,7 @@ fun HomeScreen(vm: MainViewModel) {
                         val label = if (list!!.size == 1) stringResource(R.string.group_add) else stringResource(R.string.group_add_from, h.server.name)
                         add(label to { vm.push(Screen.Groups(h.server.id)) })
                     }
+                    add(stringResource(R.string.feed_add) to { vm.push(Screen.AddFeed(FeedForm(vm))) })
                     add(stringResource(R.string.server_add) to { vm.editServer(null) })
                 },
             )
@@ -179,7 +181,7 @@ private fun ServerCard(vm: MainViewModel, h: HomeServer, state: SyncState?) {
 /** Un grupo o un canal en el inicio. Con un toque largo, lo que se puede hacer. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun GroupLine(title: String, detail: String, unread: Int, onClick: () -> Unit, menu: List<MenuEntry>) {
+fun GroupLine(title: String, detail: String, unread: Int, onClick: () -> Unit, menu: List<MenuEntry>, bad: Boolean = false) {
     var open by remember { mutableStateOf(false) }
     Row(
         Modifier
@@ -193,8 +195,9 @@ fun GroupLine(title: String, detail: String, unread: Int, onClick: () -> Unit, m
             Text(title, fontWeight = if (unread > 0) FontWeight.SemiBold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (detail.isNotBlank()) {
                 Text(
-                    detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    detail, style = MaterialTheme.typography.bodySmall,
+                    color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (bad) 3 else 1, overflow = TextOverflow.Ellipsis,
                 )
             }
         }

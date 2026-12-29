@@ -20,6 +20,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.asterismo.otternews.OtterApp
 import io.github.asterismo.otternews.R
 import io.github.asterismo.otternews.data.ConnectionTest
+import io.github.asterismo.otternews.data.FeedRow
 import io.github.asterismo.otternews.data.GroupRow
 import io.github.asterismo.otternews.data.HomeServer
 import io.github.asterismo.otternews.data.NewsRepository
@@ -28,6 +29,11 @@ import io.github.asterismo.otternews.data.SearchProgress
 import io.github.asterismo.otternews.data.Server
 import io.github.asterismo.otternews.data.UnencryptedServerException
 import io.github.asterismo.otternews.news.NntpException
+import io.github.asterismo.otternews.news.BadAddressException
+import io.github.asterismo.otternews.news.HttpException
+import io.github.asterismo.otternews.news.InsecureRedirectException
+import io.github.asterismo.otternews.news.NotAFeedException
+import io.github.asterismo.otternews.news.TooLargeException
 import io.github.asterismo.otternews.news.NoEncryptionException
 import io.github.asterismo.otternews.news.UntrustedCertificateException
 import java.io.IOException
@@ -56,6 +62,7 @@ sealed interface Screen {
     /** [query] viene de una búsqueda: se resalta en el tema. */
     class TopicView(val serverId: Long, val group: String, val messageId: String, val query: String = "") : Screen
     data object Drafts : Screen
+    class AddFeed(val form: FeedForm) : Screen
     class Compose(val form: ComposeForm) : Screen
 }
 
@@ -79,12 +86,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var home by mutableStateOf<List<HomeServer>?>(null)
         private set
 
+    /** Los canales con sus entradas sin leer. */
+    var feeds by mutableStateOf<List<Pair<FeedRow, GroupRow>>>(emptyList())
+        private set
+
     /** Lo último que se buscó en todos los grupos, para volver a los resultados. */
     val search = SearchState(this)
 
     init {
         viewModelScope.launch {
-            repo.servers.combine(repo.changes) { s, _ -> s }.collectLatest { if (it != null) home = repo.home() }
+            repo.servers.combine(repo.changes) { s, _ -> s }.collectLatest {
+                if (it == null) return@collectLatest
+                feeds = repo.feeds()
+                home = repo.home()
+            }
         }
         viewModelScope.launch {
             repo.servers.first { it != null }
@@ -154,6 +169,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun text(@StringRes id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
 
+    fun plural(id: Int, n: Int): String = getApplication<Application>().resources.getQuantityString(id, n, n)
+
     /** Lo que se dice cuando la prueba de conexión anda. */
     fun testSummary(t: ConnectionTest): String = listOfNotNull(
         text(R.string.test_ok),
@@ -168,6 +185,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         is UntrustedCertificateException -> text(R.string.error_certificate, e.host)
         is NoEncryptionException -> text(R.string.error_no_encryption)
         is UnencryptedServerException -> text(R.string.server_unencrypted)
+        is HttpException -> if (e.status == 404) text(R.string.error_http_404) else text(R.string.error_http, e.status)
+        is NotAFeedException -> text(R.string.error_not_feed)
+        is BadAddressException -> text(R.string.error_address)
+        is InsecureRedirectException -> text(R.string.error_insecure_redirect)
+        is TooLargeException -> text(R.string.error_too_large)
         is SSLException -> text(R.string.error_tls, e.message.orEmpty())
         is NntpException -> when (e.code) {
             411 -> text(R.string.error_no_group)
@@ -206,7 +228,7 @@ class SearchState(private val vm: MainViewModel) {
             progress = null
             return
         }
-        val targets = vm.home.orEmpty().flatMap { it.groups }
+        val targets = vm.home.orEmpty().flatMap { it.groups } + vm.feeds.map { it.second }
         job = vm.viewModelScope.launch { vm.repo.search(query, field, targets).collect { progress = it } }
     }
 }

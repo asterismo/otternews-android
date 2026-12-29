@@ -162,7 +162,7 @@ fun TopicScreen(vm: MainViewModel, screen: Screen.TopicView) {
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        AppBar(topic?.subject.orEmpty(), screen.group, onBack = { vm.pop() }) {
+        AppBar(topic?.subject.orEmpty(), row?.title ?: "", onBack = { vm.pop() }) {
             IconButton(onClick = { searching = !searching }) {
                 Icon(
                     if (searching) Icons.Filled.Close else Icons.Filled.Search,
@@ -170,8 +170,8 @@ fun TopicScreen(vm: MainViewModel, screen: Screen.TopicView) {
                 )
             }
             OverflowMenu(
-                listOf(
-                    (if (settings.tree) R.string.view_conversation else R.string.view_tree) to {
+                listOfNotNull(
+                    if (row?.isFeed == true) null else (if (settings.tree) R.string.view_conversation else R.string.view_tree) to {
                         vm.repo.prefs.set(settings.copy(tree = !settings.tree))
                     },
                     (if (settings.mono) R.string.proportional else R.string.monospace) to {
@@ -231,7 +231,8 @@ fun TopicScreen(vm: MainViewModel, screen: Screen.TopicView) {
                         onReply = if (row?.postingAllowed == true && server != null) {
                             { vm.compose(screen.serverId, screen.group, p.overview.messageId) }
                         } else null,
-                        onMail = loaded[p.overview.messageId]?.article?.let { Posting.mailto(it) }?.let { { vm.open(it) } },
+                        page = if (row?.isFeed == true) loaded[p.overview.messageId]?.article?.headers?.get("X-Link") else null,
+                        onMail = if (row?.isFeed == true) null else loaded[p.overview.messageId]?.article?.let { Posting.mailto(it) }?.let { { vm.open(it) } },
                     )
                 }
             }
@@ -261,6 +262,7 @@ private fun PostCard(
     look: Look,
     onReply: (() -> Unit)?,
     onMail: (() -> Unit)?,
+    page: String?,
 ) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         repeat(indent) {
@@ -311,8 +313,9 @@ private fun PostCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if ((onReply != null || onMail != null) && blocks != null) {
+                if ((onReply != null || onMail != null || page != null) && blocks != null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        if (page != null) TextButton(onClick = { look.open(page) }) { Text(stringResource(R.string.open_page)) }
                         if (onMail != null) TextButton(onClick = onMail) { Text(stringResource(R.string.reply_mail)) }
                         if (onReply != null) TextButton(onClick = onReply) { Text(stringResource(R.string.reply)) }
                     }

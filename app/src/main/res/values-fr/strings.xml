@@ -173,6 +173,31 @@
     <string name="wrap_off">Ne pas couper les lignes</string>
     <string name="pref_writing">Rédaction</string>
     <string name="pref_wrap">Couper mes messages à 72 colonnes à la publication</string>
+    <string name="feeds">Flux</string>
+    <string name="feed_add">Ajouter un flux (RSS ou Atom)</string>
+    <string name="feed_address">Adresse</string>
+    <string name="feed_address_note">Celle du flux ou celle du site : si le site annonce un flux, il est trouvé.</string>
+    <string name="feed_search">Chercher</string>
+    <string name="feed_plain">Ce flux n’est pas chiffré (http) : quiconque est sur le réseau peut voir ce que vous lisez et le modifier.</string>
+    <string name="feed_plain_short">Non chiffré</string>
+    <string name="feed_add_anyway">Ajouter quand même</string>
+    <string name="feed_site">Ouvrir le site</string>
+    <string name="feed_delete_title">Supprimer le flux %1$s ?</string>
+    <string name="feed_empty">Ce flux n’a aucun article.</string>
+    <string name="open_page">Ouvrir la page</string>
+    <string name="rename">Renommer</string>
+    <string name="rename_note">Vide : le nom que le flux se donne</string>
+    <string name="opml_import">Importer une liste (OPML)</string>
+    <string name="opml_export">Exporter la liste (OPML)</string>
+    <string name="opml_bad">Le fichier n’est pas une liste OPML.</string>
+    <string name="saved">Enregistré</string>
+    <string name="ok">OK</string>
+    <string name="error_http">Le site a répondu avec l’erreur %1$d.</string>
+    <string name="error_http_404">Cette adresse n’existe pas.</string>
+    <string name="error_not_feed">Il n’y a là ni flux RSS ou Atom, ni page qui en annonce un.</string>
+    <string name="error_address">L’adresse n’est pas valide.</string>
+    <string name="error_insecure_redirect">Le flux renvoie maintenant vers une adresse non chiffrée. Pour continuer à le lire, ajoutez-le à nouveau avec la nouvelle adresse.</string>
+    <string name="error_too_large">La réponse est trop volumineuse pour un flux.</string>
     <plurals name="replies">
         <item quantity="one">%d réponse</item>
         <item quantity="many">%d réponses</item>
@@ -186,5 +211,13 @@
     <plurals name="search_found">
         <item quantity="one">%d sujet trouvé</item>
         <item quantity="other">%d sujets trouvés</item>
+    </plurals>
+    <plurals name="feed_entries">
+        <item quantity="one">%d article</item>
+        <item quantity="other">%d articles</item>
+    </plurals>
+    <plurals name="opml_imported">
+        <item quantity="one">%d flux ajouté</item>
+        <item quantity="other">%d flux ajoutés</item>
     </plurals>
 </resources>

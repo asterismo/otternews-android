@@ -173,6 +173,31 @@
     <string name="wrap_off">Non andare a capo</string>
     <string name="pref_writing">Scrittura</string>
     <string name="pref_wrap">A capo a 72 colonne nei miei messaggi quando pubblico</string>
+    <string name="feeds">Canali</string>
+    <string name="feed_add">Aggiungi un canale (RSS o Atom)</string>
+    <string name="feed_address">Indirizzo</string>
+    <string name="feed_address_note">Quello del canale o del sito: se il sito annuncia un canale, viene trovato.</string>
+    <string name="feed_search">Cerca</string>
+    <string name="feed_plain">Questo canale non è cifrato (http): chi è nella rete può vedere ciò che leggi e modificarlo.</string>
+    <string name="feed_plain_short">Non cifrato</string>
+    <string name="feed_add_anyway">Aggiungi comunque</string>
+    <string name="feed_site">Apri il sito</string>
+    <string name="feed_delete_title">Eliminare il canale %1$s?</string>
+    <string name="feed_empty">Questo canale non ha voci.</string>
+    <string name="open_page">Apri la pagina</string>
+    <string name="rename">Rinomina</string>
+    <string name="rename_note">Vuoto: il nome che si dà il canale</string>
+    <string name="opml_import">Importa un elenco (OPML)</string>
+    <string name="opml_export">Esporta l’elenco (OPML)</string>
+    <string name="opml_bad">Il file non è un elenco OPML.</string>
+    <string name="saved">Salvato</string>
+    <string name="ok">OK</string>
+    <string name="error_http">Il sito ha risposto con l’errore %1$d.</string>
+    <string name="error_http_404">Questo indirizzo non esiste.</string>
+    <string name="error_not_feed">Lì non c’è un canale RSS o Atom, né una pagina che ne annunci uno.</string>
+    <string name="error_address">L’indirizzo non è valido.</string>
+    <string name="error_insecure_redirect">Il canale ora rimanda a un indirizzo non cifrato. Per continuare a leggerlo, aggiungilo di nuovo con il nuovo indirizzo.</string>
+    <string name="error_too_large">La risposta è troppo grande per essere un canale.</string>
     <plurals name="replies">
         <item quantity="one">%d risposta</item>
         <item quantity="many">%d risposte</item>
@@ -186,5 +211,13 @@
     <plurals name="search_found">
         <item quantity="one">%d discussione trovata</item>
         <item quantity="other">%d discussioni trovate</item>
+    </plurals>
+    <plurals name="feed_entries">
+        <item quantity="one">%d voce</item>
+        <item quantity="other">%d voci</item>
+    </plurals>
+    <plurals name="opml_imported">
+        <item quantity="one">%d canale aggiunto</item>
+        <item quantity="other">%d canali aggiunti</item>
     </plurals>
 </resources>

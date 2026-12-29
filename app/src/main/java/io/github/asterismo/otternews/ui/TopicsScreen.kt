@@ -77,9 +77,9 @@ fun TopicsScreen(vm: MainViewModel, serverId: Long, group: String) {
         topics = vm.repo.topics(serverId, group)
     }
     fun sync() {
-        if (busy || server == null) return
+        if (busy || (server == null && !row.isFeed)) return
         busy = true
-        vm.launch(onDone = { busy = false }) { vm.repo.syncGroup(server, group) }
+        vm.launch(onDone = { busy = false }) { vm.repo.syncAny(server, serverId, group) }
     }
     LaunchedEffect(Unit) { if (vm.repo.isStale(serverId, group)) sync() }
 
@@ -103,7 +103,7 @@ fun TopicsScreen(vm: MainViewModel, serverId: Long, group: String) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar(group, server?.name, onBack = { vm.pop() }, busy = busy) {
+        AppBar(row.title, server?.name, onBack = { vm.pop() }, busy = busy) {
             IconButton(onClick = {
                 filtering = !filtering
                 if (!filtering) query = ""
@@ -117,12 +117,12 @@ fun TopicsScreen(vm: MainViewModel, serverId: Long, group: String) {
                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.refresh))
             }
             OverflowMenu(
-                listOf(
+                listOfNotNull(
                     R.string.mark_all_read to { vm.markAllRead(serverId, group) },
                     (if (settings.unreadOnly) R.string.show_all else R.string.show_unread) to {
                         vm.repo.prefs.set(settings.copy(unreadOnly = !settings.unreadOnly))
                     },
-                    (if (row.subscribed) R.string.unsubscribe else R.string.subscribe) to {
+                    if (row.isFeed) null else (if (row.subscribed) R.string.unsubscribe else R.string.subscribe) to {
                         vm.launch { vm.repo.setSubscribed(serverId, group, !row.subscribed) }
                     },
                 ),
@@ -133,7 +133,7 @@ fun TopicsScreen(vm: MainViewModel, serverId: Long, group: String) {
             PullToRefreshBox(isRefreshing = false, onRefresh = { sync() }, modifier = Modifier.fillMaxSize()) {
                 when {
                     shown == null || (list!!.isEmpty() && busy) -> Loading()
-                    list.isEmpty() -> EmptyState(stringResource(R.string.topics_empty))
+                    list.isEmpty() -> EmptyState(stringResource(if (row.isFeed) R.string.feed_empty else R.string.topics_empty))
                     shown.isEmpty() && fold.isNotEmpty() -> EmptyState(stringResource(R.string.topics_no_match, q))
                     shown.isEmpty() -> EmptyState(stringResource(R.string.topics_all_read))
                     else -> LazyColumn(
@@ -143,7 +143,7 @@ fun TopicsScreen(vm: MainViewModel, serverId: Long, group: String) {
                     ) {
                         items(shown, key = { it.topic.rootId }) { t ->
                             TopicCard(
-                                t.topic, t.unread.size, detail = null,
+                                t.topic, t.unread.size, detail = null, feed = row.isFeed,
                                 onClick = { vm.push(Screen.TopicView(serverId, group, t.topic.rootId, q)) },
                                 menu = listOf(
                                     if (t.unread.isNotEmpty()) R.string.mark_read to { vm.launch { vm.repo.mark(serverId, group, t.unread, true) } }
@@ -167,7 +167,7 @@ fun TopicsScreen(vm: MainViewModel, serverId: Long, group: String) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TopicCard(t: Topic, unread: Int, detail: String?, onClick: () -> Unit, menu: List<MenuEntry> = emptyList()) {
+fun TopicCard(t: Topic, unread: Int, detail: String?, onClick: () -> Unit, menu: List<MenuEntry> = emptyList(), feed: Boolean = false) {
     var open by remember { mutableStateOf(false) }
     Card(
         shape = CardShape,
@@ -190,7 +190,7 @@ fun TopicCard(t: Topic, unread: Int, detail: String?, onClick: () -> Unit, menu:
                 )
                 CountBadge(unread, Modifier.padding(start = 8.dp))
             }
-            val replies = if (t.replyCount == 0) {
+            val replies = if (feed) null else if (t.replyCount == 0) {
                 stringResource(R.string.no_replies)
             } else {
                 pluralStringResource(R.plurals.replies, t.replyCount, t.replyCount)

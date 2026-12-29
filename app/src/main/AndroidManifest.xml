@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Sin copia automática ni pase a otro teléfono: hay contraseñas. Para eso va a estar el respaldo. -->
+    <!-- Sin cifrar solo puede venir un canal RSS, y avisando. Los servidores de noticias van siempre cifrados. -->
     <application
         android:name=".OtterApp"
         android:allowBackup="false"
@@ -12,6 +13,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Theme.OtterNews"
         tools:targetApi="31">
 

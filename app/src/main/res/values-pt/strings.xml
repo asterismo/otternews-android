@@ -173,6 +173,31 @@
     <string name="wrap_off">Não quebrar as linhas</string>
     <string name="pref_writing">Escrita</string>
     <string name="pref_wrap">Quebrar minhas mensagens em 72 colunas ao publicar</string>
+    <string name="feeds">Canais</string>
+    <string name="feed_add">Adicionar um canal (RSS ou Atom)</string>
+    <string name="feed_address">Endereço</string>
+    <string name="feed_address_note">A do canal ou a do site: se o site anunciar um canal, ele é encontrado.</string>
+    <string name="feed_search">Buscar</string>
+    <string name="feed_plain">Este canal não é cifrado (http): quem estiver na rede pode ver o que você lê e alterá-lo.</string>
+    <string name="feed_plain_short">Sem cifra</string>
+    <string name="feed_add_anyway">Adicionar mesmo assim</string>
+    <string name="feed_site">Abrir o site</string>
+    <string name="feed_delete_title">Excluir o canal %1$s?</string>
+    <string name="feed_empty">Este canal não tem entradas.</string>
+    <string name="open_page">Abrir a página</string>
+    <string name="rename">Renomear</string>
+    <string name="rename_note">Vazio: o nome que o canal se dá</string>
+    <string name="opml_import">Importar uma lista (OPML)</string>
+    <string name="opml_export">Exportar a lista (OPML)</string>
+    <string name="opml_bad">O arquivo não é uma lista OPML.</string>
+    <string name="saved">Salvo</string>
+    <string name="ok">OK</string>
+    <string name="error_http">O site respondeu com o erro %1$d.</string>
+    <string name="error_http_404">Esse endereço não existe.</string>
+    <string name="error_not_feed">Ali não há um canal RSS ou Atom, nem uma página que anuncie um.</string>
+    <string name="error_address">O endereço não é válido.</string>
+    <string name="error_insecure_redirect">O canal agora leva a um endereço sem cifra. Para continuar lendo, adicione-o de novo com o novo endereço.</string>
+    <string name="error_too_large">A resposta é grande demais para ser um canal.</string>
     <plurals name="replies">
         <item quantity="one">%d resposta</item>
         <item quantity="many">%d respostas</item>
@@ -186,5 +211,13 @@
     <plurals name="search_found">
         <item quantity="one">%d tópico encontrado</item>
         <item quantity="other">%d tópicos encontrados</item>
+    </plurals>
+    <plurals name="feed_entries">
+        <item quantity="one">%d entrada</item>
+        <item quantity="other">%d entradas</item>
+    </plurals>
+    <plurals name="opml_imported">
+        <item quantity="one">%d canal adicionado</item>
+        <item quantity="other">%d canais adicionados</item>
     </plurals>
 </resources>

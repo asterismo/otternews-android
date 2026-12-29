@@ -11,6 +11,8 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.github.asterismo.otternews.news.ActiveGroup
+import io.github.asterismo.otternews.news.FeedEntries
+import io.github.asterismo.otternews.news.FeedEntry
 import io.github.asterismo.otternews.news.Overview
 import io.github.asterismo.otternews.news.OverviewParser
 import io.github.asterismo.otternews.news.Security
@@ -42,6 +44,10 @@ data class GroupRow(
     val status: String = "y",
     val unread: Int = 0,
 ) {
+    val isFeed: Boolean get() = serverId == FEEDS
+
+    /** Cómo se llama en pantalla: el de un canal es su título. */
+    val title: String get() = if (isFeed) description.ifEmpty { name } else name
     val moderated: Boolean get() = status.startsWith("m")
     val postingAllowed: Boolean get() = status.startsWith("y") || moderated
 
@@ -49,6 +55,21 @@ data class GroupRow(
         /** El «servidor» de los canales RSS. */
         const val FEEDS = -1L
     }
+}
+
+/** Un canal RSS o Atom. Sus entradas se guardan como un grupo del «servidor» [GroupRow.FEEDS]. */
+data class FeedRow(
+    /** «canal-1», como en el escritorio: es el nombre del grupo. */
+    val id: String,
+    val title: String,
+    val url: String,
+    val site: String = "",
+    /** El título lo pone el canal: no se le cambió el nombre. */
+    val titleAuto: Boolean = true,
+    val etag: String = "",
+    val lastModified: String = "",
+) {
+    val encrypted: Boolean get() = url.startsWith("https:", ignoreCase = true)
 }
 
 /** Lo que se está escribiendo. Hay uno por mensaje que se responde, y uno por grupo para temas nuevos. */
@@ -71,7 +92,7 @@ data class Draft(
  * La copia local: servidores, lista de grupos, encabezados, artículos como llegaron y el .newsrc de cada servidor.
  * SQLite a mano, sin generar código: el esquema es chico.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 4) {
+class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 5) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -84,6 +105,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
         )
         createCache(db)
         createDrafts(db)
+        createFeeds(db)
+    }
+
+    private fun createFeeds(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE feed (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL, site TEXT NOT NULL, title_auto INTEGER NOT NULL,
+                etag TEXT NOT NULL DEFAULT '', last_modified TEXT NOT NULL DEFAULT '')""",
+        )
+        // Las entradas que ya se vieron, con su número.
+        db.execSQL("CREATE TABLE feed_guid (feed TEXT NOT NULL, guid TEXT NOT NULL, number INTEGER NOT NULL, PRIMARY KEY (feed, guid))")
     }
 
     private fun createDrafts(db: SQLiteDatabase) = db.execSQL(
@@ -132,6 +164,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
             }
         }
         if (oldVersion < 4) createDrafts(db)
+        if (oldVersion < 5) createFeeds(db)
     }
 
     // ------------------------------------------------------------------ servers
@@ -319,6 +352,59 @@ class Store(context: Context) : SQLiteOpenHelper(context, "otternews.db", null, 
     /** El cifrado que terminó andando, si no era el que se había elegido. */
     fun setSecurity(id: Long, security: Security) {
         writableDatabase.update("server", ContentValues().apply { put("security", security.name) }, "id = ?", arrayOf(id.toString()))
+    }
+
+    // ------------------------------------------------------------------ canales
+
+    fun feeds(): List<FeedRow> = readableDatabase.rawQuery("SELECT * FROM feed ORDER BY title COLLATE NOCASE", null).use { c ->
+        c.map { FeedRow(c.str("id"), c.str("title"), c.str("url"), c.str("site"), c.int("title_auto") != 0, c.str("etag"), c.str("last_modified")) }
+    }
+
+    fun saveFeed(f: FeedRow) {
+        writableDatabase.insertWithOnConflict("feed", null, ContentValues().apply {
+            put("id", f.id); put("title", f.title); put("url", f.url); put("site", f.site); put("title_auto", if (f.titleAuto) 1 else 0)
+            put("etag", f.etag); put("last_modified", f.lastModified)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    /** Un número libre para un canal nuevo. */
+    fun newFeedId(): String {
+        val used = feeds().map { it.id }.toSet()
+        return generateSequence(1) { it + 1 }.map { "canal-$it" }.first { it !in used }
+    }
+
+    fun deleteFeed(id: String) {
+        forgetGroup(GroupRow.FEEDS, id)
+        writableDatabase.transaction {
+            delete("feed_guid", "feed = ?", arrayOf(id))
+            delete("feed", "id = ?", arrayOf(id))
+        }
+    }
+
+    /** Las entradas que ya se vieron de un canal, con su número. */
+    fun guids(feed: String): Map<String, Long> =
+        readableDatabase.rawQuery("SELECT guid, number FROM feed_guid WHERE feed = ? ORDER BY number", arrayOf(feed))
+            .use { c -> c.map { c.getString(0) to c.getLong(1) } }.toMap()
+
+    /** Guarda las entradas nuevas y deja las últimas [FeedEntries.MAX]. [present] son las que el canal todavía trae. */
+    fun addEntries(feed: String, fresh: List<FeedEntry>, present: Set<String>, now: Long) {
+        writableDatabase.transaction {
+            for (e in fresh) {
+                insertWithOnConflict("feed_guid", null, ContentValues().apply {
+                    put("feed", feed); put("guid", e.guid); put("number", e.overview.number)
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+                saveArticle(GroupRow.FEEDS, e.overview.messageId, e.raw, now)
+            }
+            insertOverviews(GroupRow.FEEDS, feed, fresh.map { it.overview })
+            val low = maxNumber(GroupRow.FEEDS, feed) - FeedEntries.MAX + 1
+            for ((guid, n) in if (low > 1) guids(feed) else emptyMap()) {
+                if (n >= low) continue
+                delete("article", "server_id = ? AND msgid = ?", arrayOf(GroupRow.FEEDS.toString(), FeedEntries.messageId(feed, guid)))
+                // Si el canal la sigue trayendo hay que acordarse, o volvería a aparecer como nueva.
+                if (guid !in present) delete("feed_guid", "feed = ? AND guid = ?", arrayOf(feed, guid))
+            }
+            expireBelow(GroupRow.FEEDS, feed, low)
+        }
     }
 
     // --------------------------------------------------------------- borradores

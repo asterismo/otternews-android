@@ -9,6 +9,12 @@ import android.content.Context
 import io.github.asterismo.otternews.news.Addresses
 import io.github.asterismo.otternews.news.Article
 import io.github.asterismo.otternews.news.ArticleParser
+import io.github.asterismo.otternews.news.FeedEntries
+import io.github.asterismo.otternews.news.FeedParser
+import io.github.asterismo.otternews.news.Http
+import io.github.asterismo.otternews.news.NotAFeedException
+import io.github.asterismo.otternews.news.Opml
+import io.github.asterismo.otternews.news.Xml
 import io.github.asterismo.otternews.news.Fold
 import io.github.asterismo.otternews.news.NetLog
 import io.github.asterismo.otternews.news.Newsrc
@@ -23,6 +29,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -33,7 +42,9 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -93,6 +104,11 @@ class NewsRepository(context: Context) {
     private val slots = ConcurrentHashMap<Long, Slot>()
     private val newsrcs = ConcurrentHashMap<Long, Newsrc>()
     private val jobs = ConcurrentHashMap<Long, Job>()
+    /** Los canales que no se pudieron actualizar. */
+    val feedErrors: StateFlow<Map<String, Exception>> get() = _feedErrors
+    private val _feedErrors = MutableStateFlow<Map<String, Exception>>(emptyMap())
+    private val http = Http(log)
+
     private val lastSync = ConcurrentHashMap<Pair<Long, String>, Long>()
 
     init {
@@ -131,7 +147,111 @@ class NewsRepository(context: Context) {
         return g.copy(subscribed = n.isSubscribed(g.name), unread = n.unread(g.name, store.numbers(g.serverId, g.name)).size)
     }
 
-    suspend fun group(serverId: Long, name: String): GroupRow = io { withUnread(store.group(serverId, name) ?: GroupRow(serverId, name)) }
+    suspend fun group(serverId: Long, name: String): GroupRow = io {
+        if (serverId == GroupRow.FEEDS) withUnread(store.feeds().firstOrNull { it.id == name }?.row() ?: GroupRow(serverId, name, status = "n"))
+        else withUnread(store.group(serverId, name) ?: GroupRow(serverId, name))
+    }
+
+    // ----------------------------------------------------------------- canales
+
+    private fun FeedRow.row() = GroupRow(GroupRow.FEEDS, id, title, status = "n")
+
+    /** Los canales con sus entradas sin leer. El título va en la descripción. */
+    suspend fun feeds(): List<Pair<FeedRow, GroupRow>> = io { store.feeds().map { it to withUnread(it.row()) } }
+
+    suspend fun probeFeed(address: String): Http.Probe = io { http.probe(address) }
+
+    /** Agrega un canal, o devuelve el que ya estaba con esa dirección. */
+    suspend fun addFeed(url: String, title: String, site: String?): FeedRow = io {
+        store.feeds().firstOrNull { it.url.equals(url, ignoreCase = true) }
+            ?: FeedRow(store.newFeedId(), title.ifBlank { url }, url, site.orEmpty()).also { store.saveFeed(it) }
+    }.also { changed() }
+
+    /** Con un nombre vacío vuelve a usar el del canal. */
+    suspend fun renameFeed(f: FeedRow, title: String) {
+        io { store.saveFeed(if (title.isBlank()) f.copy(titleAuto = true, etag = "", lastModified = "") else f.copy(title = title.trim(), titleAuto = false)) }
+        changed()
+    }
+
+    suspend fun deleteFeed(f: FeedRow) {
+        io { store.deleteFeed(f.id) }
+        _feedErrors.update { it - f.id }
+        editNewsrc(GroupRow.FEEDS) { it.forget(f.id) }
+    }
+
+    /** Baja un canal. Devuelve cuántas entradas nuevas trajo. */
+    suspend fun syncFeed(id: String): Int = io {
+        val f = store.feeds().firstOrNull { it.id == id } ?: return@io 0
+        val seen = store.guids(id)
+        try {
+            // Si no hay nada guardado, el pedido no puede ser «solo si cambió».
+            val r = http.get(f.url, f.etag.takeIf { seen.isNotEmpty() }, f.lastModified.takeIf { seen.isNotEmpty() })
+            var added = 0
+            r.body?.let { body ->
+                val feed = FeedParser.parse(Xml.decode(body, r.charset), r.url) ?: throw NotAFeedException(f.url)
+                val fresh = FeedEntries.fresh(id, feed, seen.keys, maxOf(seen.values.maxOrNull() ?: 0, store.maxNumber(GroupRow.FEEDS, id)))
+                store.addEntries(id, fresh, feed.items.mapTo(HashSet()) { it.guid }, System.currentTimeMillis())
+                // Pudo cambiar o borrarse mientras bajaba.
+                store.feeds().firstOrNull { it.id == id }?.let {
+                    store.saveFeed(
+                        it.copy(
+                            title = if (it.titleAuto) feed.title else it.title, site = it.site.ifEmpty { feed.link.orEmpty() },
+                            etag = r.etag.orEmpty(), lastModified = r.lastModified.orEmpty(),
+                        ),
+                    )
+                } ?: store.deleteFeed(id)
+                added = fresh.size
+            }
+            _feedErrors.update { it - id }
+            lastSync[GroupRow.FEEDS to id] = System.currentTimeMillis()
+            if (r.body != null) changed()
+            added
+        } catch (e: IOException) {
+            _feedErrors.update { it + (id to e) }
+            throw e
+        }
+    }
+
+    /** Todos, de a cuatro. Un canal que falla no frena a los demás. */
+    suspend fun syncFeeds(): Int = coroutineScope {
+        val turn = Semaphore(4)
+        val all = io { store.feeds() }
+        _states.update { if (all.isEmpty()) it else it + (GroupRow.FEEDS to SyncState.Syncing) }
+        try {
+            all.map { f ->
+                async {
+                    turn.withPermit {
+                        try {
+                            syncFeed(f.id)
+                        } catch (_: IOException) {
+                            0
+                        }
+                    }
+                }
+            }.awaitAll().sum()
+        } finally {
+            _states.update { it - GroupRow.FEEDS }
+        }
+    }
+
+    fun refreshFeeds(): Job = jobs.compute(GroupRow.FEEDS) { _, old -> old?.takeIf { it.isActive } ?: scope.launch { syncFeeds() } }!!
+
+    /** Suma los canales de una lista OPML. Devuelve cuántos no estaban. */
+    suspend fun importOpml(data: ByteArray): Int? {
+        val list = Opml.parse(Xml.decode(data)) ?: return null
+        val before = io { store.feeds() }.size
+        for (e in list) if (runCatching { Http.normalize(e.url) }.isSuccess) addFeed(e.url, e.title, e.site)
+        refreshFeeds()
+        return io { store.feeds() }.size - before
+    }
+
+    suspend fun exportOpml(title: String): ByteArray = io {
+        Opml.write(title, store.feeds().map { Opml.Entry(it.title, it.url, it.site) }).toByteArray()
+    }
+
+    /** Lo nuevo de un grupo o de un canal. */
+    suspend fun syncAny(server: Server?, serverId: Long, group: String): Int =
+        if (serverId == GroupRow.FEEDS) syncFeed(group) else server?.let { syncGroup(it, group) } ?: 0
 
     /** Todos los del servidor, con la suscripción de cada uno. */
     suspend fun groupList(serverId: Long): List<GroupRow> = io {
@@ -200,7 +320,10 @@ class NewsRepository(context: Context) {
         old?.takeIf { it.isActive } ?: scope.launch { sync(server) }
     }!!
 
-    fun refreshAll() = _servers.value.orEmpty().filter { it.security != null }.forEach { refresh(it) }
+    fun refreshAll() {
+        _servers.value.orEmpty().filter { it.security != null }.forEach { refresh(it) }
+        refreshFeeds()
+    }
 
     suspend fun sync(server: Server): Int {
         _states.update { it + (server.id to SyncState.Syncing) }

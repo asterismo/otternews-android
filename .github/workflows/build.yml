@@ -133,6 +133,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libglib2.0-dev glib-networking
           .github/scripts/nntpd.sh /tmp/nntpd
+          nohup python3 -m http.server 11180 -d .github/scripts/canal > /tmp/canal.log 2>&1 &
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

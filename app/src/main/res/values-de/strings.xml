@@ -173,6 +173,31 @@
     <string name="wrap_off">Zeilen nicht umbrechen</string>
     <string name="pref_writing">Schreiben</string>
     <string name="pref_wrap">Meine Nachrichten beim Veröffentlichen bei 72 Spalten umbrechen</string>
+    <string name="feeds">Feeds</string>
+    <string name="feed_add">Feed hinzufügen (RSS oder Atom)</string>
+    <string name="feed_address">Adresse</string>
+    <string name="feed_address_note">Die des Feeds oder der Website: Kündigt sie einen Feed an, wird er gefunden.</string>
+    <string name="feed_search">Suchen</string>
+    <string name="feed_plain">Dieser Feed ist nicht verschlüsselt (http): Wer im Netz ist, kann sehen, was du liest, und es verändern.</string>
+    <string name="feed_plain_short">Unverschlüsselt</string>
+    <string name="feed_add_anyway">Trotzdem hinzufügen</string>
+    <string name="feed_site">Website öffnen</string>
+    <string name="feed_delete_title">Feed %1$s löschen?</string>
+    <string name="feed_empty">Dieser Feed hat keine Einträge.</string>
+    <string name="open_page">Seite öffnen</string>
+    <string name="rename">Umbenennen</string>
+    <string name="rename_note">Leer: der Name, den der Feed sich gibt</string>
+    <string name="opml_import">Liste importieren (OPML)</string>
+    <string name="opml_export">Liste exportieren (OPML)</string>
+    <string name="opml_bad">Die Datei ist keine OPML-Liste.</string>
+    <string name="saved">Gespeichert</string>
+    <string name="ok">OK</string>
+    <string name="error_http">Die Website antwortete mit Fehler %1$d.</string>
+    <string name="error_http_404">Diese Adresse gibt es nicht.</string>
+    <string name="error_not_feed">Dort gibt es weder einen RSS- oder Atom-Feed noch eine Seite, die einen ankündigt.</string>
+    <string name="error_address">Die Adresse ist ungültig.</string>
+    <string name="error_insecure_redirect">Der Feed verweist jetzt auf eine unverschlüsselte Adresse. Um ihn weiter zu lesen, füge ihn mit der neuen Adresse erneut hinzu.</string>
+    <string name="error_too_large">Die Antwort ist zu groß für einen Feed.</string>
     <plurals name="replies">
         <item quantity="one">%d Antwort</item>
         <item quantity="other">%d Antworten</item>
@@ -184,5 +209,13 @@
     <plurals name="search_found">
         <item quantity="one">%d Thema gefunden</item>
         <item quantity="other">%d Themen gefunden</item>
+    </plurals>
+    <plurals name="feed_entries">
+        <item quantity="one">%d Eintrag</item>
+        <item quantity="other">%d Einträge</item>
+    </plurals>
+    <plurals name="opml_imported">
+        <item quantity="one">%d Feed hinzugefügt</item>
+        <item quantity="other">%d Feeds hinzugefügt</item>
     </plurals>
 </resources>

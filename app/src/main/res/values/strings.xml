@@ -174,6 +174,31 @@
     <string name="wrap_off">Do not wrap lines</string>
     <string name="pref_writing">Writing</string>
     <string name="pref_wrap">Wrap my messages at 72 columns when posting</string>
+    <string name="feeds">Feeds</string>
+    <string name="feed_add">Add a feed (RSS or Atom)</string>
+    <string name="feed_address">Address</string>
+    <string name="feed_address_note">The address of the feed, or of the site: if it announces a feed, it is found.</string>
+    <string name="feed_search">Search</string>
+    <string name="feed_plain">This feed is not encrypted (http): whoever is on the network can see what you read and change it.</string>
+    <string name="feed_plain_short">Not encrypted</string>
+    <string name="feed_add_anyway">Add anyway</string>
+    <string name="feed_site">Open the site</string>
+    <string name="feed_delete_title">Delete the feed %1$s?</string>
+    <string name="feed_empty">This feed has no entries.</string>
+    <string name="open_page">Open the page</string>
+    <string name="rename">Rename</string>
+    <string name="rename_note">Empty: the name the feed gives itself</string>
+    <string name="opml_import">Import a list (OPML)</string>
+    <string name="opml_export">Export the list (OPML)</string>
+    <string name="opml_bad">The file is not an OPML list.</string>
+    <string name="saved">Saved</string>
+    <string name="ok">OK</string>
+    <string name="error_http">The site answered with error %1$d.</string>
+    <string name="error_http_404">That address does not exist.</string>
+    <string name="error_not_feed">There is no RSS or Atom feed there, nor a page that announces one.</string>
+    <string name="error_address">The address is not valid.</string>
+    <string name="error_insecure_redirect">The feed now sends you to an unencrypted address. To keep reading it, add it again with the new address.</string>
+    <string name="error_too_large">The answer is too large to be a feed.</string>
     <plurals name="replies">
         <item quantity="one">%d reply</item>
         <item quantity="other">%d replies</item>
@@ -185,5 +210,13 @@
     <plurals name="search_found">
         <item quantity="one">%d topic found</item>
         <item quantity="other">%d topics found</item>
+    </plurals>
+    <plurals name="feed_entries">
+        <item quantity="one">%d entry</item>
+        <item quantity="other">%d entries</item>
+    </plurals>
+    <plurals name="opml_imported">
+        <item quantity="one">%d feed added</item>
+        <item quantity="other">%d feeds added</item>
     </plurals>
 </resources>

@@ -71,7 +71,7 @@ fun SearchScreen(vm: MainViewModel) {
                     Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 16.dp), verticalArrangement = ListSpacing,
                 ) {
                     items(p.hits, key = { "${it.group.serverId}/${it.group.name}/${it.topic.rootId}" }) { h ->
-                        TopicCard(h.topic, 0, h.group.name, onClick = {
+                        TopicCard(h.topic, 0, h.group.title, feed = h.group.isFeed, onClick = {
                             vm.push(Screen.TopicView(h.group.serverId, h.group.name, h.topic.rootId, if (s.field == SearchField.TEXT) s.query.trim() else ""))
                         })
                     }

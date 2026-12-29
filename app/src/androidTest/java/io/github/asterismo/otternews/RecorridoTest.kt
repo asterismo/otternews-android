@@ -120,6 +120,20 @@ class RecorridoTest {
         wait("GTK+ 2 en 2026")
         icon(R.string.back)
 
+        // Un canal, a partir de la página que lo anuncia y con el aviso de que no va cifrado.
+        icon(R.string.add)
+        tap(s(R.string.feed_add))
+        rule.onNode(hasSetTextAction()).performTextInput("http://$host:11180/")
+        tap(s(R.string.feed_search))
+        wait(s(R.string.feed_plain))
+        tap(s(R.string.feed_add_anyway))
+        tap("La Nebulosa de la Tarántula")
+        wait("Nube Mayor[1]")
+        wait(s(R.string.open_page))
+        icon(R.string.back)
+        icon(R.string.back)
+        wait(s(R.string.feeds))
+
         icon(R.string.more_options)
         tap(s(R.string.preferences))
         wait(s(R.string.pref_mono))
